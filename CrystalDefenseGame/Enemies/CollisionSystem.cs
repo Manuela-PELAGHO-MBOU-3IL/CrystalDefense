@@ -1,8 +1,8 @@
-
 using System;
 using System.Collections.Generic;
 
 using CrystalDefense.PlayerAndProjectiles;
+
 using OpenTK.Mathematics;
 
 using CrystalEntity = CrystalDefense.Crystal.Crystal;
@@ -11,23 +11,27 @@ namespace CrystalDefenseGame.Enemies;
 
 public sealed class CollisionSystem
 {
-    // =====================================================
-    // ENEMY ATTACK SYSTEM
-    // =====================================================
+    // =============================================
+    // CRYSTAL GOLEM ATTACK SETTINGS
+    // =============================================
 
     private const float AttackCooldown = 3.0f;
 
-    // Each enemy has its own attack timer.
-    private readonly Dictionary<Enemy, float> _attackTimers = new();
+    private const float ImpactTime = 2.45f;
 
-    // =====================================================
+    private readonly Dictionary<Enemy, float> _attackTimers =
+        new();
+
+    private readonly List<Enemy> _deadAttackers =
+        new();
+
+    // =============================================
     // PROJECTILE - ENEMY COLLISIONS
-    // =====================================================
+    // =============================================
 
     public void CheckProjectileEnemyCollisions(
         IReadOnlyList<Enemy> enemies,
-        IReadOnlyList<Projectile> projectiles
-    )
+        IReadOnlyList<Projectile> projectiles)
     {
         foreach (Projectile projectile in projectiles)
         {
@@ -54,7 +58,7 @@ public sealed class CollisionSystem
                     projectile.Destroy();
 
                     Console.WriteLine(
-                        $"Projectile hit enemy! Enemy HP: {enemy.Health}"
+                        $"{enemy.Type} hit by projectile!"
                     );
 
                     break;
@@ -63,104 +67,161 @@ public sealed class CollisionSystem
         }
     }
 
-    // =====================================================
+    // =============================================
     // ENEMY - CRYSTAL COLLISIONS
-    // =====================================================
+    // =============================================
 
     public void CheckEnemyCrystalCollisions(
         IReadOnlyList<Enemy> enemies,
         CrystalEntity crystal,
-        float deltaTime
-    )
+        float deltaTime)
     {
+        // Remove timers belonging to defeated enemies.
+
+        _deadAttackers.Clear();
+
+        foreach (var entry in _attackTimers)
+        {
+            if (!entry.Key.IsAlive)
+            {
+                _deadAttackers.Add(entry.Key);
+            }
+        }
+
+        foreach (Enemy enemy in _deadAttackers)
+        {
+            _attackTimers.Remove(enemy);
+        }
+
         foreach (Enemy enemy in enemies)
         {
-            // Remove timers for dead enemies.
-            if (!enemy.IsAlive)
+            // Only Crystal Golems attack the crystal.
+
+            if (
+                !enemy.IsAlive ||
+                enemy.Type != EnemyType.CrystalGolem
+            )
             {
                 _attackTimers.Remove(enemy);
+
+                enemy.AttackAnimationTime = -1.0f;
+
                 continue;
             }
 
-            // Only enemies assigned to one of the
-            // six attack positions can attack.
-            // Waiting enemies cannot damage the crystal.
+            // Check attack permission.
+
             if (!enemy.CanAttackCrystal)
             {
                 _attackTimers.Remove(enemy);
+
+                enemy.AttackAnimationTime = -1.0f;
+
                 continue;
             }
 
-            // Calculate horizontal distance.
-            float distance = Vector2.Distance(
-                new Vector2(
-                    enemy.Position.X,
-                    enemy.Position.Z
-                ),
-                new Vector2(
-                    crystal.Position.X,
-                    crystal.Position.Z
-                )
-            );
+            // Check horizontal distance to the crystal.
 
-            float collisionDistance =
-                enemy.Radius + crystal.Radius;
+            Vector3 difference =
+                enemy.Position - crystal.Position;
 
-            // Small tolerance for the assigned attack position.
-            bool inAttackRange =
-                distance <= collisionDistance + 0.25f;
+            difference.Y = 0.0f;
 
-            if (!inAttackRange)
+            float attackDistance =
+                enemy.Radius +
+                crystal.Radius +
+                0.25f;
+
+            if (
+                difference.LengthSquared >
+                attackDistance * attackDistance
+            )
             {
                 _attackTimers.Remove(enemy);
+
+                enemy.AttackAnimationTime = -1.0f;
+
                 continue;
             }
 
-            // Initialize the attack timer.
-            if (!_attackTimers.ContainsKey(enemy))
-            {
-                _attackTimers[enemy] = 0.0f;
+            // =====================================
+            // MAGIC ATTACK TIMER
+            // =====================================
 
-                Console.WriteLine(
-                    "Enemy reached an attack position!"
-                );
-            }
+            float previousTime =
+                _attackTimers.TryGetValue(
+                    enemy,
+                    out float timer
+                )
+                    ? timer
+                    : 0.0f;
 
-            // Increase attack timer.
-            _attackTimers[enemy] += MathF.Max(
-                0.0f,
-                deltaTime
+            float elapsedTime =
+                previousTime +
+                MathF.Max(0.0f, deltaTime);
+
+            // Apply damage at the correct moment
+            // during the magic attack animation.
+
+            int previousHits = (int)MathF.Floor(
+                (
+                    previousTime +
+                    AttackCooldown -
+                    ImpactTime
+                ) / AttackCooldown
             );
 
-            // Attack once every 3 seconds.
-            if (_attackTimers[enemy] >= AttackCooldown)
+            int currentHits = (int)MathF.Floor(
+                (
+                    elapsedTime +
+                    AttackCooldown -
+                    ImpactTime
+                ) / AttackCooldown
+            );
+
+            int hits =
+                currentHits - previousHits;
+
+            for (int i = 0; i < hits; i++)
             {
                 crystal.TakeDamage(1);
 
-                _attackTimers[enemy] -= AttackCooldown;
-
                 Console.WriteLine(
-                    $"Enemy attacks crystal! Crystal HP: {crystal.Health}"
+                    "Crystal Golem attacked the crystal!"
                 );
             }
 
-            // Enemy stays alive until the player kills it.
+            // Restart the animation after each attack.
+
+            float animationTime =
+                elapsedTime % AttackCooldown;
+
+            _attackTimers[enemy] =
+                animationTime;
+
+            enemy.AttackAnimationTime =
+                animationTime;
         }
     }
 
-    // =====================================================
-    // PLAYER SWORD - ENEMY COLLISIONS (added by Sarah)
-    // =====================================================
+    // =============================================
+    // SWORD - ENEMY COLLISIONS
+    // =============================================
 
     public void CheckSwordEnemyCollisions(
         Player player,
-        IReadOnlyList<Enemy> enemies
-    )
+        IReadOnlyList<Enemy> enemies)
     {
+        // A frozen or knocked-out player
+        // cannot use the sword.
+
+        if (!player.CanAct)
+            return;
+
         if (!player.ConsumeSwordStrike())
             return;
 
-        float minimumCos = MathF.Cos(
+        float minimumDot = MathF.Cos(
             MathHelper.DegreesToRadians(
                 Player.SwordHalfAngleDegrees
             )
@@ -171,50 +232,144 @@ public sealed class CollisionSystem
             if (!enemy.IsAlive)
                 continue;
 
-            Vector3 toEnemy =
+            Vector3 direction =
                 enemy.Position - player.Position;
 
-            toEnemy.Y = 0.0f;
+            direction.Y = 0.0f;
 
-            float distance = toEnemy.Length;
+            float distance =
+                direction.Length;
 
-            if (distance > Player.SwordReach + enemy.Radius)
+            float maximumDistance =
+                Player.SwordReach + enemy.Radius;
+
+            // Check sword attack range.
+
+            if (distance > maximumDistance)
                 continue;
 
-            if (distance > 0.001f &&
-                Vector3.Dot(
-                    toEnemy / distance,
-                    player.FacingDirection
-                ) < minimumCos)
+            // Check sword attack direction.
+
+            if (distance > 0.0001f)
             {
-                continue;
+                direction.Normalize();
+
+                float dot = Vector3.Dot(
+                    player.FacingDirection,
+                    direction
+                );
+
+                if (dot < minimumDot)
+                    continue;
             }
 
-            enemy.TakeDamage(player.SwordDamage);
+            // Apply sword damage.
+
+            enemy.TakeDamage(
+                player.SwordDamage
+            );
 
             Console.WriteLine(
-                $"Sword hit enemy! Enemy HP: {enemy.Health}"
+                $"{enemy.Type} hit by sword!"
             );
         }
     }
 
-    // =====================================================
-    // ENEMY - PLAYER COLLISIONS (added by Sarah)
-    // =====================================================
+    // =============================================
+    // ENEMY - PLAYER COLLISIONS
+    // =============================================
 
     public void CheckEnemyPlayerCollisions(
         IReadOnlyList<Enemy> enemies,
-        Player player
-    )
+        Player player)
     {
-        if (!player.CanAct)
+        // =========================================
+        // PLAYER PROTECTION
+        // =========================================
+
+        // Prevent enemy attacks while the player is:
+        //
+        // - Frozen
+        // - Knocked out
+        // - Dashing
+        // - Invincible after receiving damage
+        // - Recovering after a freeze
+        //
+        // This prevents immediate repeated freezing.
+
+        if (!player.CanAct || player.IsInvincible)
+        {
             return;
+        }
+
+        // =========================================
+        // SHADOW RUNNER ATTACK
+        // =========================================
 
         foreach (Enemy enemy in enemies)
         {
-            if (enemy.IsAlive && enemy.CollidesWith(player))
+            if (!enemy.IsAlive)
+                continue;
+
+            if (enemy.Type != EnemyType.ShadowRunner)
+                continue;
+
+            // Check whether the Shadow Runner
+            // can attack the player.
+
+            bool canAttack =
+                enemy.TryAttackPlayer(
+                    player.Position,
+                    player.Radius
+                );
+
+            if (!canAttack)
+                continue;
+
+            // Remove one health point.
+
+            bool damageApplied =
+                player.TakeDamage(1);
+
+            // Freeze only if damage was applied
+            // and the player is still conscious.
+
+            if (
+                damageApplied &&
+                !player.IsKnockedOut
+            )
+            {
+                player.ApplyFreeze();
+
+                Console.WriteLine(
+                    "Shadow Runner froze the player!"
+                );
+            }
+
+            // Only one enemy attack per collision check.
+
+            return;
+        }
+
+        // =========================================
+        // CRYSTAL GOLEM - PLAYER COLLISION
+        // =========================================
+
+        foreach (Enemy enemy in enemies)
+        {
+            if (!enemy.IsAlive)
+                continue;
+
+            if (enemy.Type != EnemyType.CrystalGolem)
+                continue;
+
+            // Crystal Golems cause normal damage.
+            // They do not freeze the player.
+
+            if (enemy.CollidesWith(player))
             {
                 player.TakeDamage(1);
+
                 return;
             }
         }

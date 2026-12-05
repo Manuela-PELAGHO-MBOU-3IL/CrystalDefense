@@ -1,209 +1,349 @@
-
 using System;
 
 namespace CrystalDefenseGame.Enemies;
 
 public sealed class EnemyWaveManager
 {
-    private readonly EnemySpawner _spawner;
+    // =============================================
+    // WAVE SETTINGS
+    // =============================================
 
-    private const int TotalWaves = 10;
-    private const float WaveInterval = 25.0f;
-    private const float InitialDelay = 5.0f;
+    public const int TotalWaves = 10;
 
-    private float _timer;
-    private bool _running;
-
-    // Initial preparation time
-    private float _initialTimer;
-    private bool _waitingForFirstWave;
-
-    // Groups inside the current wave
-    private int _remainingGroups;
-    private int _spawnedEnemyCount;
-    private int _waveEnemyCount;
-
-    private float _groupTimer;
-    private float _groupInterval;
-
-    public int CurrentWave { get; private set; }
-
-    // Sarah's upgrade system
-    public bool AutoStartWaves { get; set; } = true;
+    // Required by CrystalDefenseWindow and HUD.
 
     public int TotalWaveCount => TotalWaves;
 
-    // The wave is cleared only when every group has
-    // been scheduled and all enemies are defeated.
+    private const float WaveInterval = 25.0f;
+
+    private const float InitialDelay = 5.0f;
+
+    // Only one Shadow Runner per wave.
+
+    private const int ShadowRunnersPerWave = 1;
+
+    private readonly EnemySpawner _spawner;
+
+    // =============================================
+    // WAVE STATE
+    // =============================================
+
+    private float _waveTimer;
+
+    private float _groupTimer;
+
+    private bool _started;
+
+    private int _currentGroup;
+
+    private int _waveEnemyCount;
+
+    private int _waveRunnerCount;
+
+    private int _spawnedRunnerCount;
+
+    public int CurrentWave { get; private set; }
+
+    public bool AutoStartWaves { get; set; } = true;
+
     public bool IsCurrentWaveCleared =>
+        _started &&
         CurrentWave > 0 &&
-        _remainingGroups == 0 &&
+        _currentGroup >= 3 &&
         _spawner.AllEnemiesDefeated;
 
     public bool AllWavesCompleted =>
         CurrentWave >= TotalWaves &&
         IsCurrentWaveCleared;
 
+    // =============================================
+    // CONSTRUCTOR
+    // =============================================
+
     public EnemyWaveManager(EnemySpawner spawner)
     {
-        _spawner = spawner;
+        _spawner = spawner
+            ?? throw new ArgumentNullException(
+                nameof(spawner)
+            );
     }
+
+    // =============================================
+    // START WAVE SYSTEM
+    // =============================================
 
     public void Start()
     {
-        CurrentWave = 0;
-        _timer = 0.0f;
-        _running = true;
+        _started = true;
 
-        _remainingGroups = 0;
-        _spawnedEnemyCount = 0;
+        CurrentWave = 0;
+
+        _currentGroup = 0;
+
         _waveEnemyCount = 0;
 
-        // Wait 8 seconds before the first wave
-        _initialTimer = InitialDelay;
-        _waitingForFirstWave = true;
+        _waveRunnerCount = 0;
+
+        _spawnedRunnerCount = 0;
+
+        _waveTimer = InitialDelay;
+
+        _groupTimer = 0.0f;
 
         Console.WriteLine(
-            "Game started. First wave in 8 seconds."
+            $"First wave starts in {InitialDelay} seconds."
         );
     }
 
-    public void StartNextWaveNow()
-    {
-        if (!_running || CurrentWave >= TotalWaves)
-            return;
-
-        // Do not skip unfinished waves
-        if (CurrentWave > 0 && !IsCurrentWaveCleared)
-            return;
-
-        _timer = 0.0f;
-        StartNextWave();
-    }
+    // =============================================
+    // UPDATE WAVE SYSTEM
+    // =============================================
 
     public void Update(float deltaTime)
     {
-        if (!_running || deltaTime <= 0.0f)
+        if (!_started)
             return;
 
-        // Initial countdown
-        if (_waitingForFirstWave)
-        {
-            _initialTimer -= deltaTime;
+        if (AllWavesCompleted)
+            return;
 
-            if (_initialTimer <= 0.0f)
+        // =========================================
+        // FIRST WAVE
+        // =========================================
+
+        if (CurrentWave == 0)
+        {
+            _waveTimer -= deltaTime;
+
+            if (_waveTimer <= 0.0f)
             {
-                _waitingForFirstWave = false;
-                StartNextWave();
+                StartNextWaveNow();
             }
 
             return;
         }
 
-        // Spawn remaining groups
-        if (_remainingGroups > 0)
-        {
-            _groupTimer += deltaTime;
+        // =========================================
+        // SPAWN REMAINING GROUPS
+        // =========================================
 
-            if (_groupTimer >= _groupInterval)
+        if (_currentGroup < 3)
+        {
+            _groupTimer -= deltaTime;
+
+            if (_groupTimer <= 0.0f)
             {
-                _groupTimer -= _groupInterval;
                 SpawnNextGroup();
             }
+
+            return;
         }
 
-        // Sarah controls the next wave after upgrade choice
-        if (!AutoStartWaves)
-            return;
+        // =========================================
+        // WAIT UNTIL ALL ENEMIES ARE DEFEATED
+        // =========================================
 
-        // Optional automatic mode
-        if (CurrentWave >= TotalWaves)
-            return;
-
-        _timer += deltaTime;
-
-        if (_timer >= WaveInterval && IsCurrentWaveCleared)
+        if (!IsCurrentWaveCleared)
         {
-            _timer = 0.0f;
-            StartNextWave();
+            return;
+        }
+
+        // =========================================
+        // WAIT FOR PLAYER UPGRADE
+        // =========================================
+
+        // Sarah's upgrade system calls
+        // StartNextWaveNow() after an upgrade
+        // has been selected.
+
+        if (!AutoStartWaves)
+        {
+            return;
+        }
+
+        // =========================================
+        // AUTOMATIC NEXT WAVE
+        // =========================================
+
+        _waveTimer -= deltaTime;
+
+        if (_waveTimer <= 0.0f)
+        {
+            StartNextWaveNow();
         }
     }
 
-    private void StartNextWave()
+    // =============================================
+    // START NEXT WAVE
+    // =============================================
+
+    public void StartNextWaveNow()
     {
+        if (!_started)
+            return;
+
         if (CurrentWave >= TotalWaves)
             return;
 
+        // Do not start a new wave while
+        // the previous wave is still active.
+
+        if (
+            CurrentWave > 0 &&
+            !IsCurrentWaveCleared
+        )
+        {
+            return;
+        }
+
         CurrentWave++;
 
-        // Wave 1 = 10, Wave 2 = 13, Wave 3 = 16...
+        _currentGroup = 0;
+
+        _spawnedRunnerCount = 0;
+
+        // Increase the total enemy count
+        // with each wave.
+
         _waveEnemyCount =
             10 + (CurrentWave - 1) * 3;
 
-        _spawnedEnemyCount = 0;
-        _remainingGroups = 3;
+        // =========================================
+        // ONLY ONE SHADOW RUNNER PER WAVE
+        // =========================================
+
+        _waveRunnerCount =
+            ShadowRunnersPerWave;
+
+        _waveTimer = WaveInterval;
+
         _groupTimer = 0.0f;
 
-        // More preparation time between groups
-        _groupInterval = MathF.Max(
-            8.0f,
-            12.0f - (CurrentWave - 1) * 0.5f
+        int golemCount =
+            _waveEnemyCount - _waveRunnerCount;
+
+        Console.WriteLine(
+            "===================================="
         );
 
         Console.WriteLine(
-            $"========== WAVE {CurrentWave}/{TotalWaves} =========="
+            $"WAVE {CurrentWave}/{TotalWaveCount}"
         );
 
         Console.WriteLine(
             $"Total enemies: {_waveEnemyCount}"
         );
 
-        // First group starts immediately when the wave begins
+        Console.WriteLine(
+            $"Crystal Golems: {golemCount}"
+        );
+
+        Console.WriteLine(
+            $"Shadow Runners: {_waveRunnerCount}"
+        );
+
+        Console.WriteLine(
+            "===================================="
+        );
+
         SpawnNextGroup();
     }
 
+    // =============================================
+    // SPAWN NEXT GROUP
+    // =============================================
+
     private void SpawnNextGroup()
     {
-        if (_remainingGroups <= 0)
+        if (_currentGroup >= 3)
             return;
 
-        int groupNumber = 4 - _remainingGroups;
-        int groupSize;
+        int groupCount;
 
-        // Split enemies into three groups
-        if (groupNumber == 1)
+        // =========================================
+        // GROUP 1: 20% OF ENEMIES
+        // =========================================
+
+        if (_currentGroup == 0)
         {
-            groupSize = Math.Max(
-                1,
-                _waveEnemyCount / 5
-            );
+            groupCount =
+                _waveEnemyCount / 5;
         }
-        else if (groupNumber == 2)
+
+        // =========================================
+        // GROUP 2: 30% OF ENEMIES
+        // =========================================
+
+        else if (_currentGroup == 1)
         {
-            groupSize = Math.Max(
-                1,
-                _waveEnemyCount * 3 / 10
-            );
+            groupCount =
+                _waveEnemyCount * 3 / 10;
         }
+
+        // =========================================
+        // GROUP 3: REMAINING ENEMIES
+        // =========================================
+
         else
         {
-            groupSize =
-                _waveEnemyCount - _spawnedEnemyCount;
+            int firstGroup =
+                _waveEnemyCount / 5;
+
+            int secondGroup =
+                _waveEnemyCount * 3 / 10;
+
+            groupCount =
+                _waveEnemyCount -
+                firstGroup -
+                secondGroup;
         }
 
-        int remainingEnemies =
-            _waveEnemyCount - _spawnedEnemyCount;
+        // =========================================
+        // SHADOW RUNNER DISTRIBUTION
+        // =========================================
 
-        groupSize = Math.Min(
-            groupSize,
-            remainingEnemies
-        );
+        int remainingRunners =
+            _waveRunnerCount -
+            _spawnedRunnerCount;
 
-        // Enemy speed increases each wave
-        float speed =
-            0.5f + (CurrentWave - 1) * 0.06f;
+        int runnerCount = 0;
 
-        // Enemy health increases gradually
+        // Spawn the single Shadow Runner
+        // in the first group of each wave.
+
+        if (
+            _currentGroup == 0 &&
+            remainingRunners > 0
+        )
+        {
+            runnerCount = Math.Min(
+                remainingRunners,
+                groupCount
+            );
+        }
+
+        int golemCount =
+            groupCount - runnerCount;
+
+        _spawnedRunnerCount += runnerCount;
+
+        // =========================================
+        // ENEMY SPEED
+        // =========================================
+
+        float golemSpeed =
+            0.5f +
+            (CurrentWave - 1) * 0.06f;
+
+        // Shadow Runner moves twice as fast.
+
+        float runnerSpeed =
+            golemSpeed * 2.0f;
+
+        // =========================================
+        // ENEMY HEALTH
+        // =========================================
+
         int health;
 
         if (CurrentWave <= 3)
@@ -219,21 +359,55 @@ public sealed class EnemyWaveManager
             health = 3;
         }
 
-        // Delay between individual enemies
-        float spawnInterval = 1.0f;
+        // =========================================
+        // SPAWN CRYSTAL GOLEMS
+        // =========================================
 
-        _spawner.SpawnWave(
-            groupSize,
-            speed,
-            health,
-            spawnInterval
-        );
+        if (golemCount > 0)
+        {
+            _spawner.SpawnWave(
+                golemCount,
+                golemSpeed,
+                health,
+                1.0f,
+                EnemyType.CrystalGolem
+            );
+        }
 
-        _spawnedEnemyCount += groupSize;
-        _remainingGroups--;
+        // =========================================
+        // SPAWN SHADOW RUNNER
+        // =========================================
+
+        if (runnerCount > 0)
+        {
+            _spawner.SpawnWave(
+                runnerCount,
+                runnerSpeed,
+                health,
+                1.0f,
+                EnemyType.ShadowRunner
+            );
+        }
+
+        // =========================================
+        // GROUP INFORMATION
+        // =========================================
 
         Console.WriteLine(
-            $"Group {groupNumber}: {groupSize} enemies"
+            $"Wave {CurrentWave} - " +
+            $"Group {_currentGroup + 1}/3"
         );
+
+        Console.WriteLine(
+            $"Crystal Golems: {golemCount}"
+        );
+
+        Console.WriteLine(
+            $"Shadow Runners: {runnerCount}"
+        );
+
+        _currentGroup++;
+
+        _groupTimer = WaveInterval;
     }
 }

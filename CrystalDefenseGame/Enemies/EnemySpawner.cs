@@ -1,24 +1,34 @@
-
 using System;
 using System.Collections.Generic;
 using Engine;
+using Engine.Geometry;
 using Engine.OpenGL;
 using Engine.Materials;
 using OpenTK.Mathematics;
 
 namespace CrystalDefenseGame.Enemies;
 
-public sealed class EnemySpawner
+public sealed class EnemySpawner : IDisposable
 {
     private readonly Mesh _enemyMesh;
     private readonly Material _enemyMaterial;
 
     private CrystalGolemRenderer? _golemRenderer;
+    private CrystalGolemRenderer? _shadowRunnerRenderer;
+
+    private readonly EnemyAttackEffect _attackEffect;
+    private readonly Mesh _deathCrystalMesh;
 
     private IReadOnlyDictionary<int, Material> _golemMaterials =
         new Dictionary<int, Material>();
 
+    private IReadOnlyDictionary<int, Material> _shadowRunnerMaterials =
+        new Dictionary<int, Material>();
+
+    private Material? _shadowRunnerFragmentMaterial;
+
     private readonly List<Enemy> _enemies = new();
+
     private readonly Queue<SpawnRequest> _spawnQueue = new();
 
     private readonly Random _random = new();
@@ -29,26 +39,34 @@ public sealed class EnemySpawner
     private readonly Dictionary<Enemy, bool> _walkingStates =
         new();
 
-    // =====================================================
-    // DEATH FRAGMENTS
-    // =====================================================
-
     private readonly Dictionary<Enemy, Vector3[]> _deathFragments =
         new();
 
-    private const int FragmentCount = 12;
-    private const float FragmentScale = 0.16f;
-    private const float FragmentGravity = 2.5f;
+    private readonly List<Enemy> _aliveGolems = new();
 
-    // =====================================================
-    // ENEMY SETTINGS
-    // =====================================================
+    private readonly ShadowRunnerPathfinder.FlowField
+        _runnerNavigation = new();
+
+    // DEATH FRAGMENTS
+
+    private const int FragmentCount = 25;
+    private const float FragmentScale = 0.10f;
+    private const float FragmentGravity = 1.2f;
+
+    // ORIGINAL CRYSTAL GOLEM SETTINGS
 
     private const int MaxAttackers = 6;
 
     private const float GolemScale = 0.80f;
+
     private const float MinimumSpawnDistance = 1.6f;
     private const float SpawnVariation = 0.4f;
+
+    // SHADOW RUNNER SETTINGS
+
+    private const float ShadowRunnerScale = 1.80f;
+
+    // ORIGINAL SPAWN GATES
 
     private readonly Vector3[] _spawnGates =
     {
@@ -62,16 +80,17 @@ public sealed class EnemySpawner
     private float _spawnTimer;
 
     private Vector3 _crystalPosition = Vector3.Zero;
+    private Vector3 _playerPosition = Vector3.Zero;
 
     private readonly record struct SpawnRequest(
         float Speed,
         int Health,
-        float Interval
+        float Interval,
+        EnemyType Type
     );
 
     public IReadOnlyList<Enemy> Enemies => _enemies;
 
-    // Wait for all death animations before clearing a wave.
     public bool AllEnemiesDefeated =>
         _spawnQueue.Count == 0 &&
         _enemies.TrueForAll(enemy =>
@@ -79,9 +98,7 @@ public sealed class EnemySpawner
             (!enemy.IsDying || enemy.DeathAnimationFinished)
         );
 
-    // =====================================================
     // CONSTRUCTOR
-    // =====================================================
 
     public EnemySpawner(
         Mesh enemyMesh,
@@ -89,11 +106,16 @@ public sealed class EnemySpawner
     {
         _enemyMesh = enemyMesh;
         _enemyMaterial = enemyMaterial;
+
+        _attackEffect = new EnemyAttackEffect(
+            enemyMesh,
+            enemyMaterial
+        );
+
+        _deathCrystalMesh = CreateCrystalMesh();
     }
 
-    // =====================================================
-    // GOLEM RENDERER
-    // =====================================================
+    // CRYSTAL GOLEM RENDERER
 
     public void SetGolemRenderer(
         CrystalGolemRenderer renderer,
@@ -119,15 +141,34 @@ public sealed class EnemySpawner
         );
     }
 
-    // =====================================================
+    // SHADOW RUNNER RENDERER
+
+    public void SetShadowRunnerRenderer(
+        CrystalGolemRenderer renderer,
+        IReadOnlyDictionary<int, Material> materials,
+        Material? fragmentMaterial = null)
+    {
+        _shadowRunnerRenderer =
+            renderer ?? throw new ArgumentNullException(
+                nameof(renderer)
+            );
+
+        _shadowRunnerMaterials =
+            materials ?? throw new ArgumentNullException(
+                nameof(materials)
+            );
+
+        _shadowRunnerFragmentMaterial = fragmentMaterial;
+    }
+
     // WAVE SPAWNING
-    // =====================================================
 
     public void SpawnWave(
         int enemyCount,
         float speed,
         int health,
-        float spawnInterval)
+        float spawnInterval,
+        EnemyType type = EnemyType.CrystalGolem)
     {
         if (enemyCount <= 0)
             return;
@@ -139,14 +180,14 @@ public sealed class EnemySpawner
             spawnInterval
         );
 
-        // Append new groups without clearing pending enemies.
         for (int i = 0; i < enemyCount; i++)
         {
             _spawnQueue.Enqueue(
                 new SpawnRequest(
                     speed,
                     health,
-                    interval
+                    interval,
+                    type
                 )
             );
         }
@@ -155,11 +196,15 @@ public sealed class EnemySpawner
             _spawnTimer = 0.0f;
 
         Console.WriteLine(
-            $"Scheduled {enemyCount} enemies."
+            $"Scheduled {enemyCount} {type} enemies."
         );
     }
 
-    private bool IsSpawnPositionFree(Vector3 position)
+    // CHECK SPAWN POSITION
+
+    private bool IsSpawnPositionFree(
+        Vector3 position,
+        EnemyType spawningType)
     {
         foreach (Enemy enemy in _enemies)
         {
@@ -171,8 +216,29 @@ public sealed class EnemySpawner
 
             difference.Y = 0.0f;
 
+            float minimumDistance = MinimumSpawnDistance;
+
+            // Preserve original spawn distance between golems.
+            // Use visual obstacle radii for Shadow Runners.
+
+            if (spawningType == EnemyType.ShadowRunner ||
+                enemy.Type == EnemyType.ShadowRunner)
+            {
+                float spawningRadius =
+                    spawningType == EnemyType.ShadowRunner
+                    ? ShadowRunnerPathfinder.RunnerObstacleRadius
+                    : ShadowRunnerPathfinder.GolemObstacleRadius;
+
+                minimumDistance = MathF.Max(
+                    MinimumSpawnDistance,
+                    spawningRadius +
+                    ShadowRunnerPathfinder.GetObstacleRadius(enemy) +
+                    ShadowRunnerPathfinder.EnemyMargin
+                );
+            }
+
             if (difference.LengthSquared <
-                MinimumSpawnDistance * MinimumSpawnDistance)
+                minimumDistance * minimumDistance)
             {
                 return false;
             }
@@ -181,7 +247,10 @@ public sealed class EnemySpawner
         return true;
     }
 
+    // FIND AVAILABLE SPAWN GATE
+
     private bool TryFindSpawnPosition(
+        EnemyType spawningType,
         out Vector3 position,
         out int gateIndex)
     {
@@ -200,36 +269,51 @@ public sealed class EnemySpawner
                 * SpawnVariation;
 
             if (index == 0 || index == 2)
+            {
                 candidate.X += offset;
+            }
             else
+            {
                 candidate.Z += offset;
+            }
 
-            if (!IsSpawnPositionFree(candidate))
+            if (!IsSpawnPositionFree(
+                candidate,
+                spawningType))
+            {
                 continue;
+            }
 
             position = candidate;
             gateIndex = index;
+
             return true;
         }
 
         position = Vector3.Zero;
         gateIndex = -1;
+
         return false;
     }
+
+    // SPAWN NEXT ENEMY
 
     private bool SpawnNextEnemy()
     {
         if (_spawnQueue.Count == 0)
             return false;
 
+        SpawnRequest request = _spawnQueue.Peek();
+
         if (!TryFindSpawnPosition(
+            request.Type,
             out Vector3 position,
             out int gateIndex))
         {
             return false;
         }
 
-        SpawnRequest request = _spawnQueue.Dequeue();
+        _spawnQueue.Dequeue();
 
         _nextGateIndex =
             (gateIndex + 1) % _spawnGates.Length;
@@ -240,8 +324,14 @@ public sealed class EnemySpawner
             position,
             request.Speed,
             request.Health,
-            isBoss: false
+            isBoss: false,
+            type: request.Type
         );
+
+        if (enemy.Type == EnemyType.ShadowRunner)
+        {
+            enemy.NavigationField = _runnerNavigation;
+        }
 
         _enemies.Add(enemy);
 
@@ -249,60 +339,143 @@ public sealed class EnemySpawner
         _walkingStates[enemy] = false;
 
         Console.WriteLine(
-            $"Enemy spawned at gate {gateIndex + 1}."
+            $"{enemy.Type} spawned at gate {gateIndex + 1}."
         );
 
         return true;
     }
 
-    // =====================================================
-    // ATTACK PERMISSIONS
-    // =====================================================
+    // ORIGINAL CRYSTAL GOLEM ATTACK PERMISSIONS
 
     private void UpdateAttackPermissions()
     {
-        foreach (Enemy enemy in _enemies)
-        {
-            enemy.SetAttackPermission(false);
-        }
-
-        List<Enemy> alive = new();
+        _aliveGolems.Clear();
 
         foreach (Enemy enemy in _enemies)
         {
-            if (enemy.IsAlive)
-                alive.Add(enemy);
+            if (enemy.IsAlive &&
+                enemy.Type == EnemyType.CrystalGolem)
+            {
+                _aliveGolems.Add(enemy);
+            }
+            else
+            {
+                enemy.SetAttackPermission(false);
+            }
         }
 
-        alive.Sort((a, b) =>
+        // Original logic:
+        // The closest golems receive attack permission.
+        // No priority for already attacking enemies.
+
+        _aliveGolems.Sort((a, b) =>
         {
             float distanceA =
-                (a.Position - _crystalPosition).LengthSquared;
+                (a.Position - _crystalPosition)
+                .LengthSquared;
 
             float distanceB =
-                (b.Position - _crystalPosition).LengthSquared;
+                (b.Position - _crystalPosition)
+                .LengthSquared;
 
             return distanceA.CompareTo(distanceB);
         });
 
         int count = Math.Min(
             MaxAttackers,
-            alive.Count
+            _aliveGolems.Count
         );
 
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < _aliveGolems.Count; i++)
         {
-            alive[i].SetAttackPermission(true);
+            _aliveGolems[i].SetAttackPermission(
+                i < count
+            );
         }
     }
 
-    // =====================================================
+    // CREATE SMALL CRYSTAL GEOMETRY
+
+    private Mesh CreateCrystalMesh()
+    {
+        Vector3[] points =
+        {
+            new Vector3(0, 1, 0),
+            new Vector3(0, -1, 0),
+
+            new Vector3(1, 0, 0),
+            new Vector3(0, 0, 1),
+            new Vector3(-1, 0, 0),
+            new Vector3(0, 0, -1)
+        };
+
+        int[] faces =
+        {
+            0, 3, 2,
+            0, 4, 3,
+            0, 5, 4,
+            0, 2, 5,
+
+            1, 2, 3,
+            1, 3, 4,
+            1, 4, 5,
+            1, 5, 2
+        };
+
+        Vertex[] vertices =
+            new Vertex[faces.Length];
+
+        uint[] indices =
+            new uint[faces.Length];
+
+        for (int i = 0; i < faces.Length; i += 3)
+        {
+            Vector3 a = points[faces[i]];
+            Vector3 b = points[faces[i + 1]];
+            Vector3 c = points[faces[i + 2]];
+
+            Vector3 normal =
+                Vector3.Cross(b - a, c - a);
+
+            normal.Normalize();
+
+            vertices[i] =
+                new Vertex(
+                    a,
+                    normal,
+                    Vector2.Zero
+                );
+
+            vertices[i + 1] =
+                new Vertex(
+                    b,
+                    normal,
+                    Vector2.Zero
+                );
+
+            vertices[i + 2] =
+                new Vertex(
+                    c,
+                    normal,
+                    Vector2.Zero
+                );
+
+            indices[i] = (uint)i;
+            indices[i + 1] = (uint)(i + 1);
+            indices[i + 2] = (uint)(i + 2);
+        }
+
+        return new Mesh(
+            new MeshData(vertices, indices)
+        );
+    }
+
     // CREATE DEATH FRAGMENTS
-    // =====================================================
 
     private Vector3[] CreateDeathFragments()
     {
-        Vector3[] fragments = new Vector3[FragmentCount];
+        Vector3[] fragments =
+            new Vector3[FragmentCount];
 
         for (int i = 0; i < fragments.Length; i++)
         {
@@ -311,12 +484,15 @@ public sealed class EnemySpawner
                 MathF.PI * 2.0f;
 
             float speed =
-                0.8f +
-                (float)_random.NextDouble() * 1.5f;
+                0.5f +
+                (float)_random.NextDouble() * 1.2f;
 
             fragments[i] = new Vector3(
                 MathF.Cos(angle) * speed,
-                1.0f + (float)_random.NextDouble() * 1.5f,
+
+                0.8f +
+                (float)_random.NextDouble() * 1.5f,
+
                 MathF.Sin(angle) * speed
             );
         }
@@ -324,21 +500,23 @@ public sealed class EnemySpawner
         return fragments;
     }
 
-    // =====================================================
     // UPDATE
-    // =====================================================
 
     public void Update(
         float deltaTime,
         Vector3 crystalPosition,
-        float crystalRadius)
+        float crystalRadius,
+        Vector3 playerPosition,
+        float playerRadius)
     {
         if (deltaTime <= 0.0f)
             return;
 
         _crystalPosition = crystalPosition;
+        _playerPosition = playerPosition;
 
-        // Spawn queued enemies.
+        // SPAWN QUEUED ENEMIES
+
         if (_spawnQueue.Count > 0)
         {
             SpawnRequest next = _spawnQueue.Peek();
@@ -348,15 +526,22 @@ public sealed class EnemySpawner
             if (_spawnTimer >= next.Interval)
             {
                 if (SpawnNextEnemy())
+                {
                     _spawnTimer = 0.0f;
+                }
                 else
+                {
                     _spawnTimer = next.Interval;
+                }
             }
         }
 
+        // UPDATE CRYSTAL GOLEM ATTACK PERMISSIONS
+
         UpdateAttackPermissions();
 
-        // Update death animations.
+        // UPDATE DEATH ANIMATIONS
+
         foreach (Enemy enemy in _enemies)
         {
             if (!enemy.IsDying)
@@ -371,13 +556,21 @@ public sealed class EnemySpawner
             enemy.UpdateDeathAnimation(deltaTime);
         }
 
-        // Move living enemies.
+        // UPDATE CRYSTAL GOLEMS FIRST
+
+        bool hasLivingRunner = false;
+
         foreach (Enemy enemy in _enemies)
         {
             if (!enemy.IsAlive)
                 continue;
 
-            Vector3 oldPosition = enemy.Position;
+            if (enemy.Type == EnemyType.ShadowRunner)
+            {
+                hasLivingRunner = true;
+
+                continue;
+            }
 
             enemy.Update(
                 deltaTime,
@@ -386,70 +579,98 @@ public sealed class EnemySpawner
                 _enemies
             );
 
-            Vector3 movement =
-                enemy.Position - oldPosition;
+            UpdateWalkingAnimation(
+                enemy,
+                deltaTime
+            );
+        }
 
-            movement.Y = 0.0f;
+        // UPDATE SHADOW RUNNER NAVIGATION
 
-            bool walking =
-                movement.LengthSquared > 0.00000001f;
+        if (hasLivingRunner)
+        {
+            _runnerNavigation.Update(
+                deltaTime,
+                playerPosition,
+                playerRadius,
+                crystalPosition,
+                crystalRadius,
+                _enemies
+            );
 
-            _walkingStates[enemy] = walking;
-
-            if (walking)
+            foreach (Enemy enemy in _enemies)
             {
-                _animationTimes[enemy] += deltaTime;
+                if (!enemy.IsAlive ||
+                    enemy.Type != EnemyType.ShadowRunner)
+                {
+                    continue;
+                }
+
+                enemy.UpdateShadowRunner(
+                    deltaTime,
+                    playerPosition,
+                    playerRadius,
+                    crystalPosition,
+                    crystalRadius,
+                    _enemies
+                );
+
+                UpdateWalkingAnimation(
+                    enemy,
+                    deltaTime
+                );
             }
         }
     }
 
-    // =====================================================
+    // WALKING ANIMATION
+
+    private void UpdateWalkingAnimation(
+        Enemy enemy,
+        float deltaTime)
+    {
+        bool walking =
+            enemy.MovementDirection.LengthSquared >
+            0.00000001f;
+
+        _walkingStates[enemy] = walking;
+
+        if (walking)
+        {
+            _animationTimes[enemy] += deltaTime;
+        }
+    }
+
     // REMOVE DEAD ENEMIES
-    // =====================================================
 
     public void RemoveDeadEnemies()
     {
-        // Keep dying enemies until their animation ends.
-        _enemies.RemoveAll(enemy =>
-            !enemy.IsAlive &&
-            (!enemy.IsDying || enemy.DeathAnimationFinished)
-        );
-
-        var deadAnimationEntries = new List<Enemy>();
-
-        foreach (Enemy enemy in _animationTimes.Keys)
+        for (int i = _enemies.Count - 1;
+             i >= 0;
+             i--)
         {
-            if (!enemy.IsAlive)
+            Enemy enemy = _enemies[i];
+
+            if (enemy.IsAlive)
+                continue;
+
+            if (enemy.IsDying &&
+                !enemy.DeathAnimationFinished)
             {
-                deadAnimationEntries.Add(enemy);
+                continue;
             }
-        }
 
-        foreach (Enemy enemy in deadAnimationEntries)
-        {
             _animationTimes.Remove(enemy);
+
             _walkingStates.Remove(enemy);
-        }
 
-        var finishedFragments = new List<Enemy>();
-
-        foreach (Enemy enemy in _deathFragments.Keys)
-        {
-            if (enemy.DeathAnimationFinished)
-            {
-                finishedFragments.Add(enemy);
-            }
-        }
-
-        foreach (Enemy enemy in finishedFragments)
-        {
             _deathFragments.Remove(enemy);
+
+            _enemies.RemoveAt(i);
         }
     }
 
-    // =====================================================
     // DRAW DEATH FRAGMENTS
-    // =====================================================
 
     private void DrawDeathFragments(
         OpenGlRenderer renderer,
@@ -471,11 +692,44 @@ public sealed class EnemySpawner
             1.0f
         );
 
-        float scale =
-            FragmentScale * (1.0f - progress);
+        float fade = 1.0f;
+
+        if (progress > 0.35f)
+        {
+            fade = 1.0f -
+                (progress - 0.35f) / 0.65f;
+        }
+
+        fade = Math.Clamp(
+            fade,
+            0.0f,
+            1.0f
+        );
+
+        float scale = FragmentScale * fade;
 
         if (scale <= 0.001f)
             return;
+
+        Material fragmentMaterial = _enemyMaterial;
+
+        if (enemy.Type == EnemyType.ShadowRunner)
+        {
+            if (_shadowRunnerFragmentMaterial != null)
+            {
+                fragmentMaterial =
+                    _shadowRunnerFragmentMaterial;
+            }
+        }
+        else
+        {
+            if (_golemMaterials.TryGetValue(
+                5,
+                out Material? crystalMaterial))
+            {
+                fragmentMaterial = crystalMaterial;
+            }
+        }
 
         for (int i = 0; i < fragments.Length; i++)
         {
@@ -493,35 +747,36 @@ public sealed class EnemySpawner
                 enemy.Position + offset;
 
             position.Y = MathF.Max(
-                0.1f,
+                0.15f,
                 position.Y
             );
 
+            float pulse =
+                1.0f +
+                0.15f * MathF.Sin(t * 12.0f + i);
+
+            float fragmentSize = scale * pulse;
+
             Matrix4 modelMatrix =
-                Matrix4.CreateScale(scale) *
+                Matrix4.CreateScale(
+                    fragmentSize,
+                    fragmentSize * 1.8f,
+                    fragmentSize
+                ) *
+                Matrix4.CreateRotationX(t * 3.0f + i) *
                 Matrix4.CreateRotationY(t * 4.0f + i) *
                 Matrix4.CreateTranslation(position);
 
-            // Draw a small mesh for each fragment.
-            // Uses the existing golem renderer.
-            if (_golemRenderer != null)
-            {
-                _golemRenderer.Draw(
-                    renderer,
-                    camera,
-                    _golemMaterials,
-                    _enemyMaterial,
-                    modelMatrix,
-                    0.0f,
-                    false
-                );
-            }
+            renderer.Draw(
+                _deathCrystalMesh,
+                fragmentMaterial,
+                modelMatrix,
+                camera
+            );
         }
     }
 
-    // =====================================================
-    // DRAW
-    // =====================================================
+    // DRAW ENEMIES
 
     public void Draw(
         OpenGlRenderer renderer,
@@ -529,7 +784,6 @@ public sealed class EnemySpawner
     {
         foreach (Enemy enemy in _enemies)
         {
-            // Draw fragments for defeated enemies.
             if (enemy.IsDying)
             {
                 if (!enemy.DeathAnimationFinished)
@@ -547,19 +801,62 @@ public sealed class EnemySpawner
             if (!enemy.IsAlive)
                 continue;
 
-            if (_golemRenderer == null)
+            bool isRunner =
+                enemy.Type == EnemyType.ShadowRunner;
+
+            CrystalGolemRenderer? selectedRenderer =
+                isRunner
+                ? _shadowRunnerRenderer
+                : _golemRenderer;
+
+            IReadOnlyDictionary<int, Material>
+                selectedMaterials =
+                    isRunner
+                    ? _shadowRunnerMaterials
+                    : _golemMaterials;
+
+            if (selectedRenderer == null)
             {
                 enemy.Draw(renderer, camera);
+
                 continue;
             }
 
-            Vector3 direction =
-                _crystalPosition - enemy.Position;
+            float selectedScale =
+                isRunner
+                ? ShadowRunnerScale
+                : GolemScale;
+
+            Vector3 direction;
+
+            if (isRunner)
+            {
+                if (enemy.MovementDirection.LengthSquared >
+                    0.0001f)
+                {
+                    direction = enemy.MovementDirection;
+                }
+                else
+                {
+                    direction =
+                        _playerPosition - enemy.Position;
+                }
+            }
+            else
+            {
+                // Original golem orientation:
+                // Always face the crystal.
+
+                direction =
+                    _crystalPosition - enemy.Position;
+            }
 
             direction.Y = 0.0f;
 
             if (direction.LengthSquared < 0.0001f)
+            {
                 direction = Vector3.UnitZ;
+            }
 
             direction.Normalize();
 
@@ -569,7 +866,7 @@ public sealed class EnemySpawner
             );
 
             Matrix4 modelMatrix =
-                Matrix4.CreateScale(GolemScale) *
+                Matrix4.CreateScale(selectedScale) *
                 Matrix4.CreateRotationY(angle) *
                 Matrix4.CreateTranslation(enemy.Position);
 
@@ -587,15 +884,51 @@ public sealed class EnemySpawner
                     out bool isWalking
                 ) && isWalking;
 
-            _golemRenderer.Draw(
+            float attackTime =
+                !isRunner && enemy.CanAttackCrystal
+                ? enemy.AttackAnimationTime
+                : -1.0f;
+
+            selectedRenderer.Draw(
                 renderer,
                 camera,
-                _golemMaterials,
+                selectedMaterials,
                 _enemyMaterial,
                 modelMatrix,
                 animationTime,
-                walking
+                walking,
+                attackTime
             );
+
+            // MAGIC ATTACK EFFECT
+            // Crystal Golems only.
+
+            if (!isRunner &&
+                enemy.CanAttackCrystal &&
+                attackTime >= 0.0f)
+            {
+                Vector3 handPosition =
+                    selectedRenderer.GetRightHandPosition(
+                        modelMatrix,
+                        attackTime
+                    );
+
+                _attackEffect.DrawFromHand(
+                    camera,
+                    handPosition,
+                    _crystalPosition,
+                    attackTime
+                );
+            }
         }
+    }
+
+    // DISPOSE
+
+    public void Dispose()
+    {
+        _attackEffect.Dispose();
+
+        _deathCrystalMesh.Dispose();
     }
 }
