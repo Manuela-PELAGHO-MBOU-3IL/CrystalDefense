@@ -11,7 +11,70 @@ public static class ShadowRunnerPathfinder
     public const float EnemyMargin = 0.05f;
     public const float PlayerAttackReach = 0.20f;
 
-    private const float ArenaRadius = 9.5f;
+    private const float ArenaRadius = 11.5f;
+    private const float WallSafetyMargin = 0.005f;
+
+    // Keep the complete Shadow Runner inside the arena.
+    public static Vector3 ClampRunnerTarget(
+        Vector3 target,
+        Enemy runner)
+    {
+        float limit =
+            ArenaRadius -
+            GetObstacleRadius(runner) -
+            WallSafetyMargin;
+
+        Vector3 radial = Horizontal(target);
+        float distance = radial.Length;
+
+        if (distance > limit && distance > 0.0001f)
+        {
+            radial *= limit / distance;
+
+            target.X = radial.X;
+            target.Z = radial.Z;
+        }
+
+        return target;
+    }
+
+    // Remove outward movement at the circular wall.
+    // Preserve tangential movement along the wall.
+    public static Vector3 SlideAlongWall(
+        Vector3 position,
+        Vector3 movement,
+        Enemy runner)
+    {
+        float limit =
+            ArenaRadius -
+            GetObstacleRadius(runner) -
+            WallSafetyMargin;
+
+        Vector3 radial = Horizontal(position);
+        float distance = radial.Length;
+
+        if (distance <= 0.0001f)
+            return position + movement;
+
+        Vector3 normal = radial / distance;
+
+        Vector3 candidate = position + movement;
+
+        if (Horizontal(candidate).Length > limit &&
+            distance >= limit - 0.01f)
+        {
+            float outward =
+                Vector3.Dot(movement, normal);
+
+            if (outward > 0.0f)
+                movement -= normal * outward;
+        }
+
+        return ClampRunnerTarget(
+            position + movement,
+            runner
+        );
+    }
 
     public static Vector3 Horizontal(Vector3 value)
     {
@@ -251,8 +314,8 @@ public static class ShadowRunnerPathfinder
     public sealed class FlowField
     {
         private const float CellSize = 0.25f;
-        private const int Size = 77;
-        private const float Origin = -9.5f;
+        private const int Size = 93;
+        private const float Origin = -11.5f;
 
         private const float RefreshInterval = 0.30f;
 
@@ -638,7 +701,6 @@ public static class ShadowRunnerPathfinder
 
                     if (!float.IsPositiveInfinity(
                             currentCost) &&
-                        currentCost > 0 &&
                         _cost[index] >= currentCost)
                     {
                         continue;

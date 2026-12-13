@@ -6,6 +6,9 @@ using OpenTK.Mathematics;
 
 namespace CrystalDefense.PlayerAndProjectiles;
 
+// The knight controlled by the player (the controls are read by PlayerInput: keyboard only or keyboard + mouse).
+// He can walk, look/aim, shoot (ProjectileManager), slash with his sword and dash (short, fast, invincible move).
+// He has health points. When he has none left he is knocked out and comes back after a few seconds.
 public sealed class Player : GameObject
 {
     // --- settings ---
@@ -19,7 +22,7 @@ public sealed class Player : GameObject
     public const float SwordCooldown = 0.5f;
     public const float SwordReach = 2.0f;
 
-    public const float SwordHalfAngleDegrees = 75.0f;
+    public const float SwordHalfAngleDegrees = 75.0f; // the sword hits in a cone of 150° in front of the knight
 
     // --- Freeze settings ---
 
@@ -43,7 +46,7 @@ public sealed class Player : GameObject
     private readonly KnightModel _model;
     private readonly Vector3 _spawnPosition;
 
-    // --- Timers ---
+    // timers count down to 0, in seconds
 
     private float _dashTimer;
     private float _dashCooldownTimer;
@@ -71,16 +74,19 @@ public sealed class Player : GameObject
         Health = MaxHealth;
     }
 
+    // Walking speed in units per second.
     public float Speed { get; set; } = 6.0f;
 
     public int Health { get; private set; }
 
+    // These values can grow with the upgrades chosen between the waves.
     public int MaxHealth { get; private set; } = 5;
 
     public int SwordDamage { get; set; } = 2;
 
     public float DashCooldown { get; set; } = 1.0f;
 
+    // The direction the knight looks at (length 1). Projectiles and the sword go in this direction.
     public Vector3 FacingDirection { get; private set; }
         = -Vector3.UnitZ;
 
@@ -107,16 +113,19 @@ public sealed class Player : GameObject
     public bool IsDashReady =>
         _dashCooldownTimer <= 0.0f;
 
+    // 0 = the dash has just been used, 1 = it is ready again (for the HUD).
     public float DashCharge =>
         DashCooldown <= 0.0f
             ? 1.0f
             : 1.0f - _dashCooldownTimer / DashCooldown;
 
+    // 0 → 1 during a sword slash, -1 when the knight does not attack.
     public float SwordProgress =>
         _swordTimer > 0.0f
             ? 1.0f - _swordTimer / SwordDuration
             : -1.0f;
 
+    // true during the frame in which the player was hit (used to shake the camera).
     public bool WasHitThisFrame { get; private set; }
 
     // =====================================================
@@ -196,18 +205,18 @@ public sealed class Player : GameObject
             return;
         }
 
-        // 1. Movement direction relative to camera.
+        // 1. Movement direction (already relative to the camera, length 0 or 1).
 
         Vector3 direction = input.MoveDirection;
 
-        // 2. Update facing direction.
+        // 2. Look where he aims (mouse or arrow keys). Without aiming, look where he walks.
 
         UpdateFacingDirection(
             input.AimDirection,
             direction
         );
 
-        // 3. Dash.
+        // 3. Dash: a short burst of speed in the walking direction (or forward), invincible.
 
         if (
             input.DashPressed &&
@@ -240,7 +249,7 @@ public sealed class Player : GameObject
             _swordStrikeUsed = false;
         }
 
-        // 5. Movement inside arena.
+        // 5. Move, staying inside the arena and outside the crystal.
 
         Vector3 velocity = IsDashing
             ? _dashDirection * DashSpeed
@@ -255,7 +264,7 @@ public sealed class Player : GameObject
             obstacleRadius
         );
 
-        // 6. Animate knight.
+        // 6. Animate the knight from what he did in this frame.
 
         float movedDistance =
             (Position - positionBefore).Length;
@@ -272,6 +281,8 @@ public sealed class Player : GameObject
     // SWORD ATTACK
     // =====================================================
 
+    // Returns true only once per slash, in the middle of the swing: that is when the sword hits.
+    // The collision system calls it to know when to look for enemies in front of the knight.
     public bool ConsumeSwordStrike()
     {
         if (
@@ -311,6 +322,7 @@ public sealed class Player : GameObject
     // DAMAGE
     // =====================================================
 
+    // Returns true if the hit counted (not while invincible).
     public bool TakeDamage(int amount)
     {
         // Prevent damage while frozen or recovering.
@@ -360,6 +372,7 @@ public sealed class Player : GameObject
             return;
         }
 
+        // Blink while invincible: drawn every other tenth of a second.
         // Do not blink while frozen.
         // Blink during invincibility after thawing.
 
@@ -378,6 +391,24 @@ public sealed class Player : GameObject
             ModelMatrix
         );
     }
+
+    // Render frost over the original knight model.
+    public void DrawFrost(
+        OpenGlRenderer renderer,
+        Camera camera,
+        Material frostMaterial)
+    {
+        if (!IsFrozen || IsKnockedOut)
+            return;
+
+        _model.DrawFrost(
+            renderer,
+            camera,
+            ModelMatrix,
+            frostMaterial
+        );
+    }
+
 
     // =====================================================
     // FACING DIRECTION
@@ -407,6 +438,7 @@ public sealed class Player : GameObject
     // MOVEMENT
     // =====================================================
 
+    // Moves along X and Z separately, so that the knight slides along the crystal instead of getting stuck.
     private void Move(
         Vector3 displacement,
         ArenaBounds bounds,
@@ -551,7 +583,7 @@ public sealed class Player : GameObject
 
         ClearFreeze();
 
-        _invincibleTimer = 2.0f;
+        _invincibleTimer = 2.0f; // a short protection after coming back
 
         Console.WriteLine(
             "The knight is back!"

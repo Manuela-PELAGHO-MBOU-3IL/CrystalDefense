@@ -5,6 +5,8 @@ using System.Numerics;
 using Engine.Materials.AmbientDiffuseSpecular;
 using Engine.Materials.UnlitTexture;
 
+using CrystalDefenseGame.Materials;
+
 using SharpGLTF.Schema2;
 
 using Material = Engine.Materials.Material;
@@ -163,7 +165,7 @@ public static class CrystalGolemMaterialLoader
                 // Create the new Shadow Runner colors.
 
                 texture = keepTexture(
-                    Texture.FromColor(
+                    TextureFactory.FromColor(
                         ToByte(baseColor.X),
                         ToByte(baseColor.Y),
                         ToByte(baseColor.Z),
@@ -253,7 +255,7 @@ public static class CrystalGolemMaterialLoader
                         image.Content.Content.ToArray();
 
                     texture = keepTexture(
-                        Texture.FromImageBytes(
+                        TextureFactory.FromImageBytes(
                             imageBytes
                         )
                     );
@@ -271,7 +273,7 @@ public static class CrystalGolemMaterialLoader
                 else
                 {
                     texture = keepTexture(
-                        Texture.FromColor(
+                        TextureFactory.FromColor(
                             ToByte(baseColor.X),
                             ToByte(baseColor.Y),
                             ToByte(baseColor.Z),

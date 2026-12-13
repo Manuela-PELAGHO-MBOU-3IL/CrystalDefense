@@ -422,9 +422,32 @@ public class Enemy : GameObject
                 attackDistance - 0.05f
             );
 
+        // The attack target must be reachable.
+        // Keep the real player position for attack checks.
+        directTarget =
+            ShadowRunnerPathfinder.ClampRunnerTarget(
+                directTarget,
+                this
+            );
+
         if (ShadowRunnerPathfinder.Distance(
                 Position,
-                directTarget) > 0.0001f &&
+                directTarget) <= 0.015f &&
+            ShadowRunnerPathfinder.HasClearAttack(
+                this,
+                playerPosition,
+                crystalPosition,
+                crystalRadius,
+                otherEnemies))
+        {
+            _hasWaypoint = false;
+            MovementDirection = Vector3.Zero;
+            return;
+        }
+
+        if (ShadowRunnerPathfinder.Distance(
+                Position,
+                directTarget) > 0.015f &&
             ShadowRunnerPathfinder.IsSegmentFree(
                 Position,
                 directTarget,
@@ -518,7 +541,7 @@ public class Enemy : GameObject
             if (!moved)
             {
                 _hasWaypoint = false;
-                _waypointTimer = 0.0f;
+                _waypointTimer = 0.20f;
             }
         }
 
@@ -553,9 +576,26 @@ public class Enemy : GameObject
         Vector3 direction =
             difference / distance;
 
-        Vector3 nextPosition =
-            Position +
+        // Limit movement to avoid overshooting.
+        Vector3 movement =
             direction * MathF.Min(step, distance);
+
+        // Slide along the wall instead of rejecting
+        // the complete movement.
+        Vector3 nextPosition =
+            ShadowRunnerPathfinder.SlideAlongWall(
+                Position,
+                movement,
+                this
+            );
+
+        Vector3 actualMovement =
+            ShadowRunnerPathfinder.Horizontal(
+                nextPosition - Position
+            );
+
+        if (actualMovement.LengthSquared < 0.00000001f)
+            return false;
 
         if (!ShadowRunnerPathfinder.IsSegmentFree(
             Position,
@@ -570,7 +610,12 @@ public class Enemy : GameObject
 
         Position = nextPosition;
 
-        MovementDirection = direction;
+        // Face the actual movement direction,
+        // including movement along the wall.
+        MovementDirection =
+            ShadowRunnerPathfinder.Normalize(
+                actualMovement
+            );
 
         return true;
     }

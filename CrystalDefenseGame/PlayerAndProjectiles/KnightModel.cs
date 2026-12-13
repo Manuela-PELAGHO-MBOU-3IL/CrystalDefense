@@ -104,6 +104,49 @@ public sealed class KnightModel
     public void Draw(OpenGlRenderer renderer, Camera camera, Matrix4 modelMatrix) =>
         _root.Draw(renderer, camera, modelMatrix);
 
+    // Additional frost rendering pass.
+    public void DrawFrost(
+        OpenGlRenderer renderer,
+        Camera camera,
+        Matrix4 modelMatrix,
+        Material frostMaterial)
+    {
+        DrawFrostNode(
+            _root, renderer, camera,
+            modelMatrix, frostMaterial
+        );
+    }
+
+    private static void DrawFrostNode(
+        SceneNode node,
+        OpenGlRenderer renderer,
+        Camera camera,
+        Matrix4 parentWorldMatrix,
+        Material frostMaterial)
+    {
+        Matrix4 worldMatrix =
+            node.LocalMatrix * parentWorldMatrix;
+
+        if (node.Mesh is not null)
+        {
+            renderer.Draw(
+                node.Mesh,
+                frostMaterial,
+                worldMatrix,
+                camera
+            );
+        }
+
+        foreach (SceneNode child in node.Children)
+        {
+            DrawFrostNode(
+                child, renderer, camera,
+                worldMatrix, frostMaterial
+            );
+        }
+    }
+
+
     private static float Lerp(float from, float to, float t) => from + (to - from) * t;
 
     private static float MoveTowards(float current, float target, float maxStep) =>

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 
 using CrystalDefenseGame.Enemies;
+using CrystalDefenseGame.Materials;
 using CrystalDefense.Core;
 using CrystalDefense.Game.Flow;
 using CrystalDefense.PlayerAndProjectiles;
@@ -24,9 +25,10 @@ using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.Desktop;
 using OpenTK.Windowing.GraphicsLibraryFramework;
-
 namespace CrystalDefense.Game;
 
+// The main window. It loads the models once (Initialize), creates a fresh game when needed (StartNewGame)
+// and switches between the screens of the game: menu, playing, pause, upgrade choice, victory, defeat.
 internal sealed class CrystalDefenseWindow : Application
 {
     // =============================================
@@ -73,7 +75,7 @@ internal sealed class CrystalDefenseWindow : Application
     private readonly PlayerInput _input = new();
 
     // =============================================
-    // ENEMIES
+    // ONS - ENEMIES
     // =============================================
 
     private Mesh _enemyMesh = null!;
@@ -166,7 +168,7 @@ internal sealed class CrystalDefenseWindow : Application
 
         _gameUi = new GameUi(_uiRenderer);
 
-        // CAMERA
+        // SARAH - CAMERA
 
         _camera = new Camera(
             new Vector3(0.0f, 28.0f, 22.0f),
@@ -189,7 +191,7 @@ internal sealed class CrystalDefenseWindow : Application
                 SpecularColor = Vector3.One
             };
 
-        // ARENA
+        // MANUELA - ARENA
 
         _arenaBounds = new ArenaBounds(
             new Vector2(0.0f, 0.0f),
@@ -220,7 +222,7 @@ internal sealed class CrystalDefenseWindow : Application
             490.0f
         );
 
-        // CRYSTAL
+        // MANUELA - CRYSTAL
 
         string arenaDirectory = Path.Combine(
             AppContext.BaseDirectory,
@@ -271,6 +273,10 @@ internal sealed class CrystalDefenseWindow : Application
             };
 
         // KNIGHT - SARAH
+        // Knight modelled in Blender (source: Blender/knight.blend), made of six parts that are
+        // animated as a scene graph (see KnightModel). All parts share one UV atlas with two textures
+        // baked in Blender: the colours (worn metal, striped cloth, leather...) and a normal map for
+        // the small reliefs (scratches, hammered metal, woven cloth), drawn with normal mapping.
 
         _knightMaterial =
             new NormalMappingMaterial(
@@ -301,7 +307,9 @@ internal sealed class CrystalDefenseWindow : Application
             LoadKnightPart("knight_cape.obj")
         };
 
-        // PROJECTILES
+        // SARAH - PROJECTILES
+        // Small low-poly energy orb modelled in Blender (source: Blender/projectile.blend).
+        // Unlit, so that it always looks bright.
 
         string projectilePath = Path.Combine(
             AppContext.BaseDirectory,
@@ -326,42 +334,24 @@ internal sealed class CrystalDefenseWindow : Application
         // CRYSTAL GOLEM
         // =============================================
 
-        string golemObjPath = Path.Combine(
-            AppContext.BaseDirectory,
-            "Assets",
-            "CrystalGolem_Animated.obj"
-        );
-
-        string glbPath = Path.Combine(
+    string glbPath = Path.Combine(
             AppContext.BaseDirectory,
             "Assets",
             "Models",
             "CrystalGolem.glb"
         );
 
-        // Fallback mesh
-
-        if (File.Exists(golemObjPath))
-        {
-            _enemyMesh = Keep(
-                new Mesh(
-                    ObjLoader.Load(golemObjPath)
-                )
-            );
-        }
-        else
-        {
-            _enemyMesh = Keep(
-                new Mesh(
-                    Primitives.CreateCube(1.0f)
-                )
-            );
-        }
+        // Lightweight fallback mesh.
+        _enemyMesh = Keep(
+            new Mesh(
+                Primitives.CreateCube(1.0f)
+            )
+        );
 
         _enemyMaterial =
             new AmbientDiffuseSpecularMaterial(
                 Keep(
-                    Texture.FromColor(120, 115, 135)
+                    TextureFactory.FromColor(120, 115, 135)
                 )
             )
             {
@@ -456,7 +446,7 @@ internal sealed class CrystalDefenseWindow : Application
         _shadowRunnerFragmentMaterial =
             new AmbientDiffuseSpecularMaterial(
                 Keep(
-                    Texture.FromColor(0, 210, 255)
+                    TextureFactory.FromColor(0, 210, 255)
                 )
             )
             {
@@ -480,11 +470,13 @@ internal sealed class CrystalDefenseWindow : Application
     }
 
     // =============================================
-    // START OR RESTART GAME
+    // SARAH - START A NEW GAME (also used by play again)
     // =============================================
 
+    // Creates everything that changes during a game; the loaded models are reused.
     private void StartNewGame()
     {
+        // Manuela - crystal and game state.
         _crystal = new CrystalEntity(
             _crystalMesh,
             _crystalMaterial,
@@ -494,6 +486,7 @@ internal sealed class CrystalDefenseWindow : Application
 
         _gameState = new GameState();
 
+        // Sarah - knight, projectiles and camera.
         var knightModel = new KnightModel(
             _knightParts[0],
             _knightParts[1],
@@ -530,6 +523,7 @@ internal sealed class CrystalDefenseWindow : Application
 
         // Dispose the previous enemy spawner.
 
+        // Ons - enemies, collisions and waves.
         _enemySpawner?.Dispose();
 
         // Create a new enemy spawner.
@@ -567,6 +561,7 @@ internal sealed class CrystalDefenseWindow : Application
         // Sarah controls the next wave
         // after the upgrade selection.
 
+        // The next wave starts only after the upgrade choice (see UpdatePlaying / ChooseUpgrade).
         _enemyWaveManager = new EnemyWaveManager(
             _enemySpawner
         )
@@ -740,6 +735,7 @@ internal sealed class CrystalDefenseWindow : Application
             return;
         }
 
+        // The camera turns slowly around the knight behind the menu.
         _orbitCamera.Rotate(deltaTime * 0.15f);
 
         UpdateCamera(deltaTime);
@@ -775,6 +771,7 @@ internal sealed class CrystalDefenseWindow : Application
 
     private void UpdateEndScreen(float deltaTime)
     {
+        // A short delay, so that a key held during the last fight does not skip this screen.
         if (_screenTime > 0.8f)
         {
             if (
@@ -822,8 +819,9 @@ internal sealed class CrystalDefenseWindow : Application
 
         _waveTime += deltaTime;
 
-        // PLAYER INPUT
+        // SARAH - PLAYER INPUT
 
+        // Keyboard only or keyboard + mouse: PlayerInput turns the keys and the mouse into actions.
         _input.Read(
             KeyboardState,
             MouseState,
@@ -835,7 +833,7 @@ internal sealed class CrystalDefenseWindow : Application
             deltaTime
         );
 
-        // PLAYER MOVEMENT
+        // SARAH - PLAYER MOVEMENT
 
         _player.Update(
             _input,
@@ -846,7 +844,7 @@ internal sealed class CrystalDefenseWindow : Application
         );
 
         // =============================================
-        // PROJECTILES
+        // SARAH - PROJECTILES
         // =============================================
 
         // Prevent shooting while the player is frozen
@@ -860,12 +858,13 @@ internal sealed class CrystalDefenseWindow : Application
             _arenaBounds
         );
 
-        // ENEMY WAVES
+        // ONS - ENEMY WAVES
 
+        // Manage the current wave.
         _enemyWaveManager.Update(deltaTime);
 
         // =============================================
-        // ENEMY MOVEMENT
+        // ONS - ENEMY MOVEMENT
         // =============================================
 
         // Crystal Golems target the crystal.
@@ -879,14 +878,14 @@ internal sealed class CrystalDefenseWindow : Application
             _player.Radius
         );
 
-        // PROJECTILE COLLISIONS
+        // ONS - PROJECTILE COLLISIONS
 
         _collisionSystem.CheckProjectileEnemyCollisions(
             _enemySpawner.Enemies,
             _projectiles.Projectiles
         );
 
-        // CRYSTAL COLLISIONS
+        // ONS - CRYSTAL COLLISIONS
 
         _collisionSystem.CheckEnemyCrystalCollisions(
             _enemySpawner.Enemies,
@@ -894,7 +893,7 @@ internal sealed class CrystalDefenseWindow : Application
             deltaTime
         );
 
-        // SWORD COLLISIONS
+        // SARAH - SWORD COLLISIONS
 
         _collisionSystem.CheckSwordEnemyCollisions(
             _player,
@@ -913,13 +912,14 @@ internal sealed class CrystalDefenseWindow : Application
             _player
         );
 
-        // SCORE AND DEAD ENEMIES
+        // SARAH - SCORE (before the defeated enemies are removed)
 
         CountDefeatedEnemies();
 
+        // Remove defeated enemies.
         _enemySpawner.RemoveDeadEnemies();
 
-        // CAMERA
+        // SARAH - CAMERA
 
         if (_player.WasHitThisFrame)
         {
@@ -928,7 +928,7 @@ internal sealed class CrystalDefenseWindow : Application
 
         UpdateCamera(deltaTime);
 
-        // GAME STATE
+        // MANUELA - GAME STATE
 
         _gameState.Update(
             _crystal,
@@ -936,6 +936,7 @@ internal sealed class CrystalDefenseWindow : Application
                 _enemyWaveManager.AllWavesCompleted
         );
 
+        // SARAH - END OF THE GAME OR END OF A WAVE
         if (_gameState.Status == GameStatus.Defeat)
         {
             ShowScreen(GameScreen.Defeat);
@@ -959,6 +960,7 @@ internal sealed class CrystalDefenseWindow : Application
     // SCORE
     // =============================================
 
+    // Every newly defeated enemy gives points; later waves give more.
     private void CountDefeatedEnemies()
     {
         foreach (Enemy enemy in _enemySpawner.Enemies)
@@ -985,7 +987,7 @@ internal sealed class CrystalDefenseWindow : Application
     }
 
     // =============================================
-    // UPGRADES
+    // SARAH - UPGRADES
     // =============================================
 
     private UpgradeTargets CurrentUpgradeTargets =>
@@ -1016,6 +1018,7 @@ internal sealed class CrystalDefenseWindow : Application
 
     private void UpdateUpgradeChoice(float deltaTime)
     {
+        // keyboard: 1, 2, 3 choose directly; left / right + Enter
         int count = _upgradeChoices.Length;
 
         for (int i = 0; i < count; i++)
@@ -1049,6 +1052,7 @@ internal sealed class CrystalDefenseWindow : Application
                 (_selectedUpgrade + 1) % count;
         }
 
+        // A short delay, so that Enter (sword) or a click held during the fight does not choose by accident.
         bool canConfirm = _screenTime > 0.4f;
 
         if (
@@ -1064,6 +1068,7 @@ internal sealed class CrystalDefenseWindow : Application
             return;
         }
 
+        // mouse: hovering selects a card, clicking chooses it
         UiRect[] cards =
             _gameUi.GetUpgradeCardRects(count);
 
@@ -1111,7 +1116,7 @@ internal sealed class CrystalDefenseWindow : Application
     }
 
     // =============================================
-    // CAMERA
+    // SARAH - CAMERA
     // =============================================
 
     private void UpdateCamera(float deltaTime)
@@ -1132,7 +1137,7 @@ internal sealed class CrystalDefenseWindow : Application
     {
         _renderer.Clear();
 
-        // ARENA
+        // MANUELA - ARENA
 
         foreach (var arenaObject in _arenaObjects)
         {
@@ -1144,14 +1149,14 @@ internal sealed class CrystalDefenseWindow : Application
             );
         }
 
-        // CRYSTAL
+        // MANUELA - CRYSTAL
 
         _crystal.Draw(
             _renderer,
             _camera
         );
 
-        // PLAYER
+        // SARAH - PLAYER
 
         _player.Draw(
             _renderer,
@@ -1170,14 +1175,14 @@ internal sealed class CrystalDefenseWindow : Application
             _player
         );
 
-        // PROJECTILES
+        // SARAH - PROJECTILES
 
         _projectiles.Draw(
             _renderer,
             _camera
         );
 
-        // ENEMIES
+        // ONS - ENEMIES
 
         _enemySpawner.Draw(
             _renderer,
@@ -1190,7 +1195,7 @@ internal sealed class CrystalDefenseWindow : Application
                 GameScreen.Paused or
                 GameScreen.ChoosingUpgrade;
 
-        // CRYSTAL HEALTH BAR
+        // MANUELA - CRYSTAL HEALTH BAR (during the game only)
 
         if (inGame)
         {
@@ -1199,7 +1204,7 @@ internal sealed class CrystalDefenseWindow : Application
             );
         }
 
-        // UI
+        // SARAH - INTERFACE
 
         _uiRenderer.Begin(ClientSize);
 
@@ -1315,7 +1320,7 @@ internal sealed class CrystalDefenseWindow : Application
     }
 
     // =============================================
-    // HELPERS
+    // SARAH - HELPERS
     // =============================================
 
     private Mesh LoadKnightPart(string fileName)
@@ -1334,6 +1339,7 @@ internal sealed class CrystalDefenseWindow : Application
         );
     }
 
+    // TEXTURES
     private static Texture LoadTexture(string fileName)
     {
         string texturePath = Path.Combine(
@@ -1353,6 +1359,7 @@ internal sealed class CrystalDefenseWindow : Application
         return Texture.FromFile(texturePath);
     }
 
+    // RESOURCE MANAGEMENT
     private T Keep<T>(T resource)
         where T : IDisposable
     {
