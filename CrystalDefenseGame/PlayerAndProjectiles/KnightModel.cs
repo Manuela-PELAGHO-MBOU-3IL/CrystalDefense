@@ -70,11 +70,13 @@ public sealed class KnightModel
         float swing = MathF.Sin(_walkPhase) * StrideAngle * _walkBlend;
         _rightLeg.Rotation = Matrix4.CreateRotationX(-swing);
         _leftLeg.Rotation = Matrix4.CreateRotationX(swing);
-        _leftArm.Rotation = Matrix4.CreateRotationX(-swing * 0.4f);
+        // standing still: the arms sway a little, so that the knight does not look like a statue
+        float idleSway = MathF.Sin(_time * 1.8f) * 0.06f * (1.0f - _walkBlend);
+        _leftArm.Rotation = Matrix4.CreateRotationX(-swing * 0.4f + idleSway);
 
         // --- body: small bounce at every step, slow breathing when standing, lean during a dash ---
         float bounce = MathF.Abs(MathF.Sin(_walkPhase)) * 0.05f * _walkBlend;
-        float breathing = MathF.Sin(_time * 2.0f) * 0.008f;
+        float breathing = MathF.Sin(_time * 2.0f) * 0.02f;
         _body.Offset = new Vector3(0.0f, bounce + breathing, 0.0f);
 
         _lean = MoveTowards(_lean, isDashing ? DashLeanAngle : 0.0f, deltaTime * 4.0f);
@@ -96,7 +98,7 @@ public sealed class KnightModel
         }
         else
         {
-            _rightArm.Rotation = Matrix4.CreateRotationX(swing * 0.4f);
+            _rightArm.Rotation = Matrix4.CreateRotationX(swing * 0.4f - idleSway);
         }
     }
 

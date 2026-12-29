@@ -8,6 +8,7 @@ using CrystalDefense.Core;
 using CrystalDefense.Game.Flow;
 using CrystalDefense.PlayerAndProjectiles;
 using CrystalDefense.Game.UI;
+using CrystalDefense.Game.Scenery;
 
 using CrystalEntity = CrystalDefense.Crystal.Crystal;
 
@@ -28,28 +29,19 @@ using OpenTK.Windowing.GraphicsLibraryFramework;
 
 namespace CrystalDefense.Game;
 
-// The main window. It loads the models once (Initialize), creates a fresh game when needed (StartNewGame)
-// and switches between the screens of the game: menu, playing, pause, upgrade choice, victory, defeat.
 internal sealed class CrystalDefenseWindow : Application
 {
-    // =====================================================
     // ENGINE
-    // =====================================================
-
     private OpenGlRenderer _renderer = null!;
     private Camera _camera = null!;
-
     private readonly List<IDisposable> _resources = new();
 
-    // =====================================================
-    // MANUELA - ARENA AND CRYSTAL
-    // =====================================================
-
+    // ARENA AND CRYSTAL
     private ArenaBounds _arenaBounds = null!;
 
     private readonly List<(
         Mesh Mesh,
-        AmbientDiffuseSpecularMaterial Material,
+        Material Material,
         Matrix4 Model
     )> _arenaObjects = new();
 
@@ -59,49 +51,53 @@ internal sealed class CrystalDefenseWindow : Application
     private GameState _gameState = null!;
     private CrystalHealthBar _crystalHealthBar = null!;
 
-    // =====================================================
-    // SARAH - PLAYER AND PROJECTILES
-    // =====================================================
+    // SCENERY AND EFFECTS - MANUELA
+    private const int ForestSectorCount = 8;
+    private readonly CulledScenery _forest = new();
+    private ArenaBanners _banners = null!;
+    private CrystalVisuals _crystalVisuals = null!;
+    private TransparentEffects _effects = null!;
+    private float _sceneTime;
 
-    private Mesh[] _knightParts = null!;   // body, right leg, left leg, right arm, left arm, cape
+    // F3 shows the frame rate and the number of forest sectors that are drawn, F4 switches frustum culling on and off.
+    private bool _showDebugOverlay;
+    private float _fps;
+    private float _fpsTimer;
+    private int _frameCount;
+
+    // PLAYER - SARAH
+    private Mesh[] _knightParts = null!;
     private Material _knightMaterial = null!;
     private Mesh _projectileMesh = null!;
     private Material _projectileMaterial = null!;
 
     private Player _player = null!;
-    private ProjectileManager _projectiles = null!;
     private OrbitCamera _orbitCamera = null!;
+    private ProjectileManager _projectiles = null!;
     private readonly PlayerInput _input = new();
 
-    // =====================================================
-    // ONS - ENEMIES AND COLLISIONS
-    // =====================================================
-
+    // ENEMIES - ONS
     private Mesh _enemyMesh = null!;
     private Material _enemyMaterial = null!;
     private EnemySpawner _enemySpawner = null!;
     private EnemyWaveManager _enemyWaveManager = null!;
     private CollisionSystem _collisionSystem = null!;
 
-    // =====================================================
-    // SARAH - GAME FLOW AND INTERFACE
-    // =====================================================
+    private CrystalGolemRenderer? _golemRenderer;
+    private Dictionary<int, Material>? _golemMaterials;
 
+    // GAME FLOW AND UI - SARAH
     private UiRenderer _uiRenderer = null!;
     private GameUi _gameUi = null!;
     private readonly Random _random = new();
 
     private GameScreen _screen = GameScreen.MainMenu;
-    private float _screenTime;            // seconds since the current screen was opened (blinking texts)
-    private float _waveTime;              // seconds played since the current wave started (wave banner, tips)
+    private float _screenTime;
+    private float _waveTime;
     private int _score;
     private int _kills;
     private Upgrade[] _upgradeChoices = Array.Empty<Upgrade>();
     private int _selectedUpgrade;
-
-    // =====================================================
-    // CONSTRUCTOR
-    // =====================================================
 
     public CrystalDefenseWindow(
         GameWindowSettings gameSettings,
@@ -109,10 +105,6 @@ internal sealed class CrystalDefenseWindow : Application
     ) : base(gameSettings, windowSettings)
     {
     }
-
-    // =====================================================
-    // INITIALIZE: load everything once
-    // =====================================================
 
     protected override void Initialize()
     {
@@ -124,39 +116,45 @@ internal sealed class CrystalDefenseWindow : Application
         _uiRenderer = new UiRenderer();
         _gameUi = new GameUi(_uiRenderer);
 
-        // Camera
+        // CAMERA
         _camera = new Camera(
-            new Vector3(0.0f, 18.0f, 16.0f),
-            new Vector3(0.0f, 0.0f, 1.0f)
-        );
+            new Vector3(0.0f, 28.0f, 22.0f),
+            Vector3.Zero
+        )
+        {
+            // The sky dome has a radius of 85: it must stay inside the far plane even when the camera is far
+            // from the middle of the arena. The Camera class is not changed, only this property is set.
+            FarPlane = 140.0f
+        };
 
-        // Lighting
+        // LIGHTING
         _renderer.DirectionalLight = new DirectionalLight
         {
             Direction = new Vector3(-1.0f, 1.7f, 1.0f),
-            AmbientColor = new Vector3(0.3f, 0.3f, 0.3f),
-            DiffuseColor = new Vector3(1.0f, 1.0f, 1.0f),
-            SpecularColor = new Vector3(1.0f, 1.0f, 1.0f)
+            AmbientColor = new Vector3(0.32f, 0.29f, 0.40f),
+            DiffuseColor = Vector3.One,
+            SpecularColor = Vector3.One
         };
 
-        // =================================================
-        // MANUELA - ARENA
-        // =================================================
-
+        // ARENA
+        // Playable radius = inner face of the curb in Blender/make_arena.py (WALL_IN = 15.0).
         _arenaBounds = new ArenaBounds(
             new Vector2(0.0f, 0.0f),
-            11.5f
+            ArenaLayout.PlayRadius
         );
 
+        // Flagstone floor and stone blocks: normal mapping gives the stones a relief (lecture 5).
         LoadArenaObject(
             "Arena_Stone.obj",
             "stone_color.png",
+            "stone_normal.png",
             22.5f
         );
 
         LoadArenaObject(
             "Arena_Floor.obj",
             "floor_color.png",
+            "floor_normal.png",
             10.0f
         );
 
@@ -166,16 +164,60 @@ internal sealed class CrystalDefenseWindow : Application
             360.0f
         );
 
-        LoadArenaObject(
+        // Glowing rune rings and crystal clusters: unlit, so that they always shine.
+        LoadUnlitArenaObject(
             "Arena_Magic.obj",
-            "magic_color.png",
-            490.0f
+            "magic_color.png"
         );
 
-        // =================================================
-        // MANUELA - CRYSTAL
-        // =================================================
+        // Meadow with a tiled normal map (lecture 5), then the hills in the distance.
+        LoadArenaObject(
+            "Arena_Ground.obj",
+            "ground_color.png",
+            "ground_normal.png",
+            4.0f
+        );
 
+        LoadArenaObject(
+            "Arena_Hills.obj",
+            "hills_color.png",
+            4.0f
+        );
+
+        // Sky dome: a big sphere seen from the inside, drawn without lighting.
+        LoadUnlitArenaObject(
+            "Arena_Sky.obj",
+            "sky_color.png"
+        );
+
+        // Forest: 8 sectors of 45 degrees. Each one gets a bounding sphere so that it can be
+        // frustum-culled (lecture 6) when the camera does not look at it.
+        var forestMaterial = new AmbientDiffuseSpecularMaterial(
+            LoadArenaTexture("trees_color.png")
+        )
+        {
+            Shininess = 4.0f
+        };
+
+        for (int sector = 0; sector < ForestSectorCount; sector++)
+        {
+            LoadForestSector($"Arena_Trees_{sector}.obj", forestMaterial);
+        }
+
+        // Banners on the gate pillars: a scene graph (lecture 8), animated in Update.
+        var bannerMaterial = new AmbientDiffuseSpecularMaterial(
+            LoadArenaTexture("gates_color.png")
+        )
+        {
+            Shininess = 40.0f
+        };
+
+        _banners = new ArenaBanners(
+            LoadArenaMesh("Arena_Banner.obj"),
+            bannerMaterial
+        );
+
+        // CRYSTAL
         string arenaDirectory = Path.Combine(
             AppContext.BaseDirectory,
             "Assets",
@@ -195,7 +237,7 @@ internal sealed class CrystalDefenseWindow : Application
             );
         }
 
-        Mesh crystalMesh = Keep(
+        _crystalMesh = Keep(
             new Mesh(ObjLoader.Load(crystalPath))
         );
 
@@ -212,33 +254,34 @@ internal sealed class CrystalDefenseWindow : Application
             );
         }
 
-        var crystalMaterial =
-            new AmbientDiffuseSpecularMaterial(
-                Keep(Texture.FromFile(crystalTexturePath))
-            )
-            {
-                Shininess = 562.5f
-            };
+        _crystalMaterial = new AmbientDiffuseSpecularMaterial(
+            Keep(Texture.FromFile(crystalTexturePath))
+        )
+        {
+            Shininess = 562.5f
+        };
 
-        _crystalMesh = crystalMesh;
-        _crystalMaterial = crystalMaterial;
+        // Reflective crystal (lecture 3), unstable when its health is low, glow and shield (lecture 8).
+        _crystalVisuals = new CrystalVisuals(
+            LoadArenaTexture("crystal_env.png"),
+            LoadArenaTexture("crystal_color.png")
+        );
 
-        // =================================================
-        // SARAH - KNIGHT AND PROJECTILES
-        // =================================================
+        _effects = new TransparentEffects(
+            LoadArenaMesh("Arena_Shield.obj"),
+            LoadArenaTexture("shield_color.png"),
+            _crystalMesh,
+            LoadArenaTexture("magic_color.png")
+        );
 
-        // Knight modelled in Blender (source: Blender/knight.blend), made of six parts that are
-        // animated as a scene graph (see KnightModel). All parts share one UV atlas with two textures
-        // baked in Blender: the colours (worn metal, striped cloth, leather...) and a normal map for
-        // the small reliefs (scratches, hammered metal, woven cloth), drawn with normal mapping.
-        _knightMaterial =
-            new NormalMappingMaterial(
-                Keep(LoadTexture("knight_color.png")),
-                Keep(LoadTexture("knight_normal.png"))
-            )
-            {
-                Shininess = 40.0f
-            };
+        // KNIGHT - SARAH
+        _knightMaterial = new NormalMappingMaterial(
+            Keep(LoadTexture("knight_color.png")),
+            Keep(LoadTexture("knight_normal.png"))
+        )
+        {
+            Shininess = 40.0f
+        };
 
         _knightParts = new[]
         {
@@ -247,56 +290,89 @@ internal sealed class CrystalDefenseWindow : Application
             LoadKnightPart("knight_leg_left.obj"),
             LoadKnightPart("knight_arm_right.obj"),
             LoadKnightPart("knight_arm_left.obj"),
-            LoadKnightPart("knight_cape.obj"),
+            LoadKnightPart("knight_cape.obj")
         };
 
-        // Small low-poly energy orb modelled in Blender (source: Blender/projectile.blend).
-        // Unlit, so that it always looks bright.
-        _projectileMesh = Keep(
-            new Mesh(ObjLoader.Load(Path.Combine(
-                AppContext.BaseDirectory, "Assets", "projectile.obj")))
+        // PROJECTILES
+        string projectilePath = Path.Combine(
+            AppContext.BaseDirectory,
+            "Assets",
+            "projectile.obj"
         );
 
-        _projectileMaterial =
-            new UnlitTextureMaterial(
-                Keep(LoadTexture("projectile.png"))
+        _projectileMesh = Keep(
+            new Mesh(ObjLoader.Load(projectilePath))
+        );
+
+        _projectileMaterial = new UnlitTextureMaterial(
+            Keep(LoadTexture("projectile.png"))
+        );
+
+        // CRYSTAL GOLEM - ONS
+        string golemObjPath = Path.Combine(
+            AppContext.BaseDirectory,
+            "Assets",
+            "CrystalGolem_Animated.obj"
+        );
+
+        string glbPath = Path.Combine(
+            AppContext.BaseDirectory,
+            "Assets",
+            "Models",
+            "CrystalGolem.glb"
+        );
+
+        if (File.Exists(golemObjPath))
+        {
+            _enemyMesh = Keep(
+                new Mesh(ObjLoader.Load(golemObjPath))
+            );
+        }
+        else
+        {
+            _enemyMesh = Keep(
+                new Mesh(Primitives.CreateCube(1.0f))
+            );
+        }
+
+        _enemyMaterial = new AmbientDiffuseSpecularMaterial(
+            Keep(Texture.FromColor(120, 115, 135))
+        )
+        {
+            Shininess = 32.0f
+        };
+
+        if (File.Exists(glbPath))
+        {
+            var golemModel = CrystalGolemLoader.Load();
+
+            var golemParts =
+                CrystalGolemMeshLoader.LoadParts(glbPath);
+
+            _golemRenderer = Keep(
+                new CrystalGolemRenderer(golemParts)
             );
 
-        // =================================================
-        // ONS - ENEMIES
-        // =================================================
+            _golemMaterials =
+                CrystalGolemMaterialLoader.LoadMaterials(
+                    golemModel,
+                    texture => Keep(texture)
+                );
 
-        // Temporary cube model.
-        // The Crystal Golem will replace it later.
-        _enemyMesh = Keep(
-            new Mesh(Primitives.CreateCube(1.0f))
-        );
+            Console.WriteLine(
+                $"Crystal Golem loaded: {golemParts.Count} parts"
+            );
+        }
 
-        _enemyMaterial =
-            new AmbientDiffuseSpecularMaterial(
-                Keep(LoadTexture("player.png"))
-            )
-            {
-                Shininess = 32.0f
-            };
-
-        // A fresh game is ready behind the main menu.
         StartNewGame();
         ShowScreen(GameScreen.MainMenu);
 
-        Console.WriteLine(
-            "Crystal Defense initialized."
-        );
+        Console.WriteLine("Crystal Defense initialized.");
     }
 
-    // =====================================================
-    // SARAH - START A NEW GAME (also used by "play again")
-    // =====================================================
-
-    // Creates everything that changes during a game; the loaded models are reused.
+    // START OR RESTART GAME
     private void StartNewGame()
     {
-        // Manuela - crystal and game state.
         _crystal = new CrystalEntity(
             _crystalMesh,
             _crystalMaterial,
@@ -306,10 +382,13 @@ internal sealed class CrystalDefenseWindow : Application
 
         _gameState = new GameState();
 
-        // Sarah - knight, projectiles and camera.
         var knightModel = new KnightModel(
-            _knightParts[0], _knightParts[1], _knightParts[2],
-            _knightParts[3], _knightParts[4], _knightParts[5],
+            _knightParts[0],
+            _knightParts[1],
+            _knightParts[2],
+            _knightParts[3],
+            _knightParts[4],
+            _knightParts[5],
             _knightMaterial
         );
 
@@ -321,7 +400,7 @@ internal sealed class CrystalDefenseWindow : Application
             radius: 0.6f
         )
         {
-            Scale = 1.2f   // the model is about 1.9 high in Blender: about 2.3 in the game
+            Scale = 1.2f
         };
 
         _projectiles = new ProjectileManager(
@@ -329,7 +408,6 @@ internal sealed class CrystalDefenseWindow : Application
             _projectileMaterial
         )
         {
-            // Middle height of the enemies (they are 1 unit high, standing on the floor).
             ShootingHeight = 0.6f
         };
 
@@ -338,15 +416,21 @@ internal sealed class CrystalDefenseWindow : Application
             _player.Position
         );
 
-        // Ons - enemies, collisions and waves.
         _enemySpawner = new EnemySpawner(
             _enemyMesh,
             _enemyMaterial
         );
 
+        if (_golemRenderer != null && _golemMaterials != null)
+        {
+            _enemySpawner.SetGolemRenderer(
+                _golemRenderer,
+                _golemMaterials
+            );
+        }
+
         _collisionSystem = new CollisionSystem();
 
-        // The next wave starts only after the upgrade choice (see UpdatePlaying / ChooseUpgrade).
         _enemyWaveManager = new EnemyWaveManager(
             _enemySpawner
         )
@@ -367,24 +451,74 @@ internal sealed class CrystalDefenseWindow : Application
         _screenTime = 0.0f;
     }
 
-    // =====================================================
     // LOAD ARENA OBJECT
-    // =====================================================
-
+    // Lit arena object with a plain color texture (Blinn-Phong: ambient, diffuse, specular).
     private void LoadArenaObject(
         string fileName,
         string textureName,
         float shininess
     )
     {
-        string arenaDirectory = Path.Combine(
-            AppContext.BaseDirectory,
-            "Assets",
-            "Arena"
+        var material = new AmbientDiffuseSpecularMaterial(
+            LoadArenaTexture(textureName)
+        )
+        {
+            Shininess = shininess
+        };
+
+        _arenaObjects.Add((
+            LoadArenaMesh(fileName),
+            material,
+            Matrix4.Identity
+        ));
+    }
+
+    // Lit arena object with a normal map (tangent space), see NormalMappingMaterial.
+    private void LoadArenaObject(
+        string fileName,
+        string textureName,
+        string normalMapName,
+        float shininess
+    )
+    {
+        var material = new NormalMappingMaterial(
+            LoadArenaTexture(textureName),
+            LoadArenaTexture(normalMapName)
+        )
+        {
+            Shininess = shininess
+        };
+
+        _arenaObjects.Add((
+            LoadArenaMesh(fileName),
+            material,
+            Matrix4.Identity
+        ));
+    }
+
+    // Arena object without lighting (glowing parts).
+    private void LoadUnlitArenaObject(
+        string fileName,
+        string textureName
+    )
+    {
+        var material = new UnlitTextureMaterial(
+            LoadArenaTexture(textureName)
         );
 
+        _arenaObjects.Add((
+            LoadArenaMesh(fileName),
+            material,
+            Matrix4.Identity
+        ));
+    }
+
+    private Mesh LoadArenaMesh(string fileName)
+    {
         string arenaPath = Path.Combine(
-            arenaDirectory,
+            AppContext.BaseDirectory,
+            "Assets",
+            "Arena",
             fileName
         );
 
@@ -396,12 +530,17 @@ internal sealed class CrystalDefenseWindow : Application
             );
         }
 
-        Mesh mesh = Keep(
+        return Keep(
             new Mesh(ObjLoader.Load(arenaPath))
         );
+    }
 
+    private Texture LoadArenaTexture(string textureName)
+    {
         string texturePath = Path.Combine(
-            arenaDirectory,
+            AppContext.BaseDirectory,
+            "Assets",
+            "Arena",
             textureName
         );
 
@@ -413,28 +552,10 @@ internal sealed class CrystalDefenseWindow : Application
             );
         }
 
-        var material =
-            new AmbientDiffuseSpecularMaterial(
-                Keep(Texture.FromFile(texturePath))
-            )
-            {
-                Shininess = shininess
-            };
-
-        _arenaObjects.Add((
-            mesh,
-            material,
-            Matrix4.Identity
-        ));
-
-        Console.WriteLine(
-            $"Arena object loaded: {fileName}"
+        return Keep(
+            Texture.FromFile(texturePath)
         );
     }
-
-    // =====================================================
-    // RESIZE
-    // =====================================================
 
     protected override void FramebufferResized(
         int width,
@@ -444,28 +565,31 @@ internal sealed class CrystalDefenseWindow : Application
         _renderer.Resize(width, height);
     }
 
-    // =====================================================
-    // UPDATE: depends on the current screen
-    // =====================================================
-
+    // UPDATE GAME
     protected override void Update(float deltaTime)
     {
         _screenTime += deltaTime;
+
+        UpdateScenery(deltaTime);
 
         switch (_screen)
         {
             case GameScreen.MainMenu:
                 UpdateMainMenu(deltaTime);
                 break;
+
             case GameScreen.Playing:
                 UpdatePlaying(deltaTime);
                 break;
+
             case GameScreen.Paused:
                 UpdatePaused(deltaTime);
                 break;
+
             case GameScreen.ChoosingUpgrade:
                 UpdateUpgradeChoice(deltaTime);
                 break;
+
             case GameScreen.Victory:
             case GameScreen.Defeat:
                 UpdateEndScreen(deltaTime);
@@ -481,23 +605,27 @@ internal sealed class CrystalDefenseWindow : Application
             return;
         }
 
-        if (KeyboardState.IsKeyPressed(Keys.Enter) ||
+        if (
+            KeyboardState.IsKeyPressed(Keys.Enter) ||
             KeyboardState.IsKeyPressed(Keys.KeyPadEnter) ||
             KeyboardState.IsKeyPressed(Keys.Space) ||
-            MouseState.IsButtonPressed(MouseButton.Left))
+            MouseState.IsButtonPressed(MouseButton.Left)
+        )
         {
             ShowScreen(GameScreen.Playing);
             return;
         }
 
-        // The camera turns slowly around the knight behind the menu.
         _orbitCamera.Rotate(deltaTime * 0.15f);
         UpdateCamera(deltaTime);
     }
 
     private void UpdatePaused(float deltaTime)
     {
-        if (KeyboardState.IsKeyPressed(Keys.Escape) || KeyboardState.IsKeyPressed(Keys.P))
+        if (
+            KeyboardState.IsKeyPressed(Keys.Escape) ||
+            KeyboardState.IsKeyPressed(Keys.P)
+        )
         {
             ShowScreen(GameScreen.Playing);
             return;
@@ -512,10 +640,12 @@ internal sealed class CrystalDefenseWindow : Application
 
     private void UpdateEndScreen(float deltaTime)
     {
-        // A short delay, so that a key held during the last fight does not skip this screen.
         if (_screenTime > 0.8f)
         {
-            if (KeyboardState.IsKeyPressed(Keys.Enter) || KeyboardState.IsKeyPressed(Keys.KeyPadEnter))
+            if (
+                KeyboardState.IsKeyPressed(Keys.Enter) ||
+                KeyboardState.IsKeyPressed(Keys.KeyPadEnter)
+            )
             {
                 StartNewGame();
                 ShowScreen(GameScreen.Playing);
@@ -534,9 +664,13 @@ internal sealed class CrystalDefenseWindow : Application
         UpdateCamera(deltaTime);
     }
 
+    // MAIN GAMEPLAY
     private void UpdatePlaying(float deltaTime)
     {
-        if (KeyboardState.IsKeyPressed(Keys.Escape) || KeyboardState.IsKeyPressed(Keys.P))
+        if (
+            KeyboardState.IsKeyPressed(Keys.Escape) ||
+            KeyboardState.IsKeyPressed(Keys.P)
+        )
         {
             ShowScreen(GameScreen.Paused);
             return;
@@ -544,11 +678,7 @@ internal sealed class CrystalDefenseWindow : Application
 
         _waveTime += deltaTime;
 
-        // =================================================
-        // SARAH - PLAYER
-        // =================================================
-
-        // Keyboard only or keyboard + mouse: PlayerInput turns the keys and the mouse into actions.
+        // PLAYER INPUT
         _input.Read(
             KeyboardState,
             MouseState,
@@ -560,6 +690,7 @@ internal sealed class CrystalDefenseWindow : Application
             deltaTime
         );
 
+        // PLAYER MOVEMENT
         _player.Update(
             _input,
             deltaTime,
@@ -568,10 +699,7 @@ internal sealed class CrystalDefenseWindow : Application
             _crystal.Radius
         );
 
-        // =================================================
-        // SARAH - PROJECTILES
-        // =================================================
-
+        // PROJECTILES
         _projectiles.Update(
             _input.IsShooting,
             deltaTime,
@@ -579,92 +707,59 @@ internal sealed class CrystalDefenseWindow : Application
             _arenaBounds
         );
 
-        // =================================================
-        // ONS - ENEMY WAVES
-        // =================================================
-
-        // Manage the current wave.
+        // ENEMY WAVES
         _enemyWaveManager.Update(deltaTime);
 
-        // =================================================
-        // ONS - ENEMY MOVEMENT
-        // =================================================
-
-        // Enemies move toward the crystal.
-        // Different spawn positions and speeds.
-        // Separation is handled inside EnemySpawner.
+        // ENEMY MOVEMENT
         _enemySpawner.Update(
             deltaTime,
             _crystal.Position,
             _crystal.Radius
         );
 
-        // =================================================
-        // ONS - PROJECTILE COLLISIONS
-        // =================================================
-
+        // PROJECTILE COLLISIONS
         _collisionSystem.CheckProjectileEnemyCollisions(
             _enemySpawner.Enemies,
             _projectiles.Projectiles
         );
 
-        // =================================================
-        // ONS - CRYSTAL COLLISIONS
-        // =================================================
-
-        // Each enemy attacks every 3 seconds.
-        // Enemies stay alive until defeated.
+        // CRYSTAL COLLISIONS
         _collisionSystem.CheckEnemyCrystalCollisions(
             _enemySpawner.Enemies,
             _crystal,
             deltaTime
         );
 
-        // =================================================
-        // SARAH - SWORD AND DAMAGE TO THE PLAYER
-        // =================================================
-
+        // SWORD COLLISIONS
         _collisionSystem.CheckSwordEnemyCollisions(
             _player,
             _enemySpawner.Enemies
         );
 
+        // ENEMY-PLAYER COLLISIONS
         _collisionSystem.CheckEnemyPlayerCollisions(
             _enemySpawner.Enemies,
             _player
         );
 
-        // =================================================
-        // SARAH - SCORE (before the defeated enemies are removed)
-        // =================================================
-
+        // SCORE AND DEAD ENEMIES
         CountDefeatedEnemies();
-
-        // Remove defeated enemies.
         _enemySpawner.RemoveDeadEnemies();
 
-        // =================================================
-        // SARAH - CAMERA
-        // =================================================
-
+        // CAMERA
         if (_player.WasHitThisFrame)
+        {
             _orbitCamera.Shake(0.35f);
+        }
 
         UpdateCamera(deltaTime);
 
-        // =================================================
-        // MANUELA - GAME STATE
-        // =================================================
-
+        // GAME STATE
         _gameState.Update(
             _crystal,
             allWavesCompleted:
                 _enemyWaveManager.AllWavesCompleted
         );
-
-        // =================================================
-        // SARAH - END OF THE GAME OR END OF A WAVE
-        // =================================================
 
         if (_gameState.Status == GameStatus.Defeat)
         {
@@ -672,21 +767,17 @@ internal sealed class CrystalDefenseWindow : Application
         }
         else if (_gameState.Status == GameStatus.Victory)
         {
-            _score += (int)_crystal.Health * 10;   // bonus for the health left in the crystal
+            _score += (int)_crystal.Health * 10;
             ShowScreen(GameScreen.Victory);
         }
         else if (_enemyWaveManager.IsCurrentWaveCleared)
         {
-            _score += 100 * _enemyWaveManager.CurrentWave;   // bonus for each finished wave
+            _score += 100 * _enemyWaveManager.CurrentWave;
             OfferUpgrades();
         }
     }
 
-    // =====================================================
-    // SARAH - SCORE AND UPGRADES
-    // =====================================================
-
-    // Every enemy defeated in this frame gives points; later waves give more.
+    // SCORE
     private void CountDefeatedEnemies()
     {
         foreach (Enemy enemy in _enemySpawner.Enemies)
@@ -694,21 +785,31 @@ internal sealed class CrystalDefenseWindow : Application
             if (!enemy.IsAlive)
             {
                 _kills++;
-                _score += 10 * Math.Max(1, _enemyWaveManager.CurrentWave) * (enemy.IsBoss ? 5 : 1);
+
+                _score +=
+                    10 *
+                    Math.Max(1, _enemyWaveManager.CurrentWave) *
+                    (enemy.IsBoss ? 5 : 1);
             }
         }
     }
 
-    private UpgradeTargets CurrentUpgradeTargets => new(_player, _projectiles, _crystal);
+    // UPGRADES
+    private UpgradeTargets CurrentUpgradeTargets =>
+        new(_player, _projectiles, _crystal);
 
     private void OfferUpgrades()
     {
-        _upgradeChoices = UpgradeCatalog.PickThree(CurrentUpgradeTargets, _random);
+        _upgradeChoices = UpgradeCatalog.PickThree(
+            CurrentUpgradeTargets,
+            _random
+        );
+
         _selectedUpgrade = 0;
 
         if (_upgradeChoices.Length == 0)
         {
-            _enemyWaveManager.StartNextWaveNow();   // nothing to offer: go on directly
+            _enemyWaveManager.StartNextWaveNow();
             return;
         }
 
@@ -719,40 +820,68 @@ internal sealed class CrystalDefenseWindow : Application
     {
         int count = _upgradeChoices.Length;
 
-        // keyboard: 1, 2, 3 choose directly; left / right + Enter
         for (int i = 0; i < count; i++)
         {
-            if (KeyboardState.IsKeyPressed(Keys.D1 + i) || KeyboardState.IsKeyPressed(Keys.KeyPad1 + i))
+            if (
+                KeyboardState.IsKeyPressed(Keys.D1 + i) ||
+                KeyboardState.IsKeyPressed(Keys.KeyPad1 + i)
+            )
             {
                 ChooseUpgrade(i);
                 return;
             }
         }
 
-        if (KeyboardState.IsKeyPressed(Keys.Left) || KeyboardState.IsKeyPressed(Keys.A))
-            _selectedUpgrade = (_selectedUpgrade + count - 1) % count;
-        if (KeyboardState.IsKeyPressed(Keys.Right) || KeyboardState.IsKeyPressed(Keys.D))
-            _selectedUpgrade = (_selectedUpgrade + 1) % count;
+        if (
+            KeyboardState.IsKeyPressed(Keys.Left) ||
+            KeyboardState.IsKeyPressed(Keys.A)
+        )
+        {
+            _selectedUpgrade =
+                (_selectedUpgrade + count - 1) % count;
+        }
 
-        // a short delay, so that Enter (sword) or a click held during the fight does not choose by accident
+        if (
+            KeyboardState.IsKeyPressed(Keys.Right) ||
+            KeyboardState.IsKeyPressed(Keys.D)
+        )
+        {
+            _selectedUpgrade =
+                (_selectedUpgrade + 1) % count;
+        }
+
         bool canConfirm = _screenTime > 0.4f;
-        if (canConfirm && (KeyboardState.IsKeyPressed(Keys.Enter) || KeyboardState.IsKeyPressed(Keys.KeyPadEnter)))
+
+        if (
+            canConfirm &&
+            (
+                KeyboardState.IsKeyPressed(Keys.Enter) ||
+                KeyboardState.IsKeyPressed(Keys.KeyPadEnter)
+            )
+        )
         {
             ChooseUpgrade(_selectedUpgrade);
             return;
         }
 
-        // mouse: hovering selects a card, clicking chooses it
         UiRect[] cards = _gameUi.GetUpgradeCardRects(count);
+
         for (int i = 0; i < count; i++)
         {
             if (!cards[i].Contains(MouseState.Position))
+            {
                 continue;
+            }
 
             if (MouseState.Delta.LengthSquared > 0.0f)
+            {
                 _selectedUpgrade = i;
+            }
 
-            if (canConfirm && MouseState.IsButtonPressed(MouseButton.Left))
+            if (
+                canConfirm &&
+                MouseState.IsButtonPressed(MouseButton.Left)
+            )
             {
                 ChooseUpgrade(i);
                 return;
@@ -765,11 +894,17 @@ internal sealed class CrystalDefenseWindow : Application
     private void ChooseUpgrade(int index)
     {
         Upgrade upgrade = _upgradeChoices[index];
+
         upgrade.Apply(CurrentUpgradeTargets);
-        Console.WriteLine($"Upgrade chosen: {upgrade.Title}");
+
+        Console.WriteLine(
+            $"Upgrade chosen: {upgrade.Title}"
+        );
 
         _enemyWaveManager.StartNextWaveNow();
+
         _waveTime = 0.0f;
+
         ShowScreen(GameScreen.Playing);
     }
 
@@ -783,18 +918,12 @@ internal sealed class CrystalDefenseWindow : Application
         );
     }
 
-    // =====================================================
-    // RENDER: the 3D scene, then the interface of the current screen
-    // =====================================================
-
+    // RENDER
     protected override void Render()
     {
         _renderer.Clear();
 
-        // =================================================
-        // MANUELA - ARENA
-        // =================================================
-
+        // ARENA
         foreach (var arenaObject in _arenaObjects)
         {
             _renderer.Draw(
@@ -805,47 +934,48 @@ internal sealed class CrystalDefenseWindow : Application
             );
         }
 
-        // =================================================
-        // MANUELA - CRYSTAL
-        // =================================================
-
-        _crystal.Draw(
+        // FOREST: only the sectors that touch the camera frustum are drawn (lecture 6)
+        _forest.Draw(
             _renderer,
-            _camera
+            _camera,
+            ClientSize.X / (float)Math.Max(1, ClientSize.Y)
         );
 
-        // =================================================
-        // SARAH - PLAYER
-        // =================================================
+        // BANNERS (scene graph, lecture 8)
+        _banners.Draw(_renderer, _camera);
 
-        _player.Draw(
+        // CRYSTAL (reflection mapping, or wave distortion when it is nearly destroyed)
+        _crystalVisuals.Draw(
             _renderer,
-            _camera
+            _camera,
+            _crystal,
+            _crystal.HealthPercentage
         );
 
-        // =================================================
-        // SARAH - PROJECTILES
-        // =================================================
+        // PLAYER
+        _player.Draw(_renderer, _camera);
 
-        _projectiles.Draw(
+        // PROJECTILES
+        _projectiles.Draw(_renderer, _camera);
+
+        // ENEMIES
+        _enemySpawner.Draw(_renderer, _camera);
+
+        // TRANSPARENT EFFECTS: always after all the opaque objects (lecture 8)
+        _effects.Draw(
             _renderer,
-            _camera
+            _camera,
+            _crystal.Position,
+            _crystal.HealthPercentage
         );
 
-        // =================================================
-        // ONS - ENEMIES
-        // =================================================
+        bool inGame =
+            _screen is
+                GameScreen.Playing or
+                GameScreen.Paused or
+                GameScreen.ChoosingUpgrade;
 
-        _enemySpawner.Draw(
-            _renderer,
-            _camera
-        );
-
-        // =================================================
-        // MANUELA - CRYSTAL HEALTH BAR (during the game only)
-        // =================================================
-
-        bool inGame = _screen is GameScreen.Playing or GameScreen.Paused or GameScreen.ChoosingUpgrade;
+        // CRYSTAL HEALTH BAR
         if (inGame)
         {
             _crystalHealthBar.Draw(
@@ -853,29 +983,48 @@ internal sealed class CrystalDefenseWindow : Application
             );
         }
 
-        // =================================================
-        // SARAH - INTERFACE
-        // =================================================
-
+        // UI
         _uiRenderer.Begin(ClientSize);
 
         if (inGame)
+        {
             _gameUi.DrawHud(CurrentHudInfo());
+        }
+
+        if (_showDebugOverlay)
+        {
+            DrawDebugOverlay();
+        }
+
+        _frameCount++;
 
         if (_screen == GameScreen.Playing)
-            _gameUi.DrawWaveStart(_enemyWaveManager.CurrentWave, _waveTime, _input.Mode == PlayerInput.AimMode.Mouse);
+        {
+            _gameUi.DrawWaveStart(
+                _enemyWaveManager.CurrentWave,
+                _waveTime,
+                _input.Mode == PlayerInput.AimMode.Mouse
+            );
+        }
 
         switch (_screen)
         {
             case GameScreen.MainMenu:
                 _gameUi.DrawMainMenu(_screenTime);
                 break;
+
             case GameScreen.Paused:
                 _gameUi.DrawPause();
                 break;
+
             case GameScreen.ChoosingUpgrade:
-                _gameUi.DrawUpgradeChoice(_enemyWaveManager.CurrentWave, _upgradeChoices, _selectedUpgrade);
+                _gameUi.DrawUpgradeChoice(
+                    _enemyWaveManager.CurrentWave,
+                    _upgradeChoices,
+                    _selectedUpgrade
+                );
                 break;
+
             case GameScreen.Victory:
             case GameScreen.Defeat:
                 _gameUi.DrawEndScreen(
@@ -883,20 +1032,108 @@ internal sealed class CrystalDefenseWindow : Application
                     _score,
                     _enemyWaveManager.CurrentWave,
                     _enemyWaveManager.TotalWaveCount,
-                    _kills);
+                    _kills
+                );
                 break;
         }
 
         _uiRenderer.End();
     }
 
+    // SCENERY AND EFFECTS
+    private void UpdateScenery(float deltaTime)
+    {
+        _sceneTime += deltaTime;
+
+        _banners.Update(_sceneTime);
+        _crystalVisuals.Update(deltaTime);
+        _effects.Update(deltaTime);
+
+        if (KeyboardState.IsKeyPressed(Keys.F3))
+        {
+            _showDebugOverlay = !_showDebugOverlay;
+        }
+
+        if (KeyboardState.IsKeyPressed(Keys.F4))
+        {
+            _forest.CullingEnabled = !_forest.CullingEnabled;
+        }
+
+        // frame rate, measured over half a second
+        _fpsTimer += deltaTime;
+
+        if (_fpsTimer >= 0.5f)
+        {
+            _fps = _frameCount / _fpsTimer;
+            _frameCount = 0;
+            _fpsTimer = 0.0f;
+        }
+    }
+
+    private void DrawDebugOverlay()
+    {
+        const float size = 3.0f;
+        var color = new Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+
+        _uiRenderer.TextWithShadow($"FPS {_fps:0}", 16.0f, 250.0f, size, color);
+
+        _uiRenderer.TextWithShadow(
+            $"FOREST {_forest.VisibleCount}/{_forest.PartCount} SECTORS DRAWN",
+            16.0f,
+            280.0f,
+            size,
+            color
+        );
+
+        _uiRenderer.TextWithShadow(
+            $"CULLING {(_forest.CullingEnabled ? "ON" : "OFF")} (F4)",
+            16.0f,
+            310.0f,
+            size,
+            color
+        );
+    }
+
+    // Loads one forest sector and remembers its bounding sphere for frustum culling.
+    private void LoadForestSector(string fileName, Material material)
+    {
+        string path = Path.Combine(
+            AppContext.BaseDirectory,
+            "Assets",
+            "Arena",
+            fileName
+        );
+
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException(
+                $"Arena object not found: {fileName}",
+                path
+            );
+        }
+
+        var data = ObjLoader.Load(path);
+        var (center, radius) = CulledScenery.BoundingSphere(data);
+
+        _forest.Add(
+            Keep(new Mesh(data)),
+            material,
+            center,
+            radius
+        );
+    }
+
+    // HUD
     private HudInfo CurrentHudInfo()
     {
         int alive = 0;
+
         foreach (Enemy enemy in _enemySpawner.Enemies)
         {
             if (enemy.IsAlive)
+            {
                 alive++;
+            }
         }
 
         return new HudInfo(
@@ -908,13 +1145,11 @@ internal sealed class CrystalDefenseWindow : Application
             _enemyWaveManager.TotalWaveCount,
             _score,
             alive,
-            _input.Mode == PlayerInput.AimMode.Mouse);
+            _input.Mode == PlayerInput.AimMode.Mouse
+        );
     }
 
-    // =====================================================
     // SHUTDOWN
-    // =====================================================
-
     protected override void Shutdown()
     {
         foreach (IDisposable resource in _resources)
@@ -927,21 +1162,20 @@ internal sealed class CrystalDefenseWindow : Application
         _renderer.Dispose();
     }
 
-    // =====================================================
-    // SARAH - HELPERS
-    // =====================================================
+    // HELPERS
+    private Mesh LoadKnightPart(string fileName)
+    {
+        string path = Path.Combine(
+            AppContext.BaseDirectory,
+            "Assets",
+            "Knight",
+            fileName
+        );
 
-    private Mesh LoadKnightPart(string fileName) =>
-        Keep(new Mesh(ObjLoader.Load(Path.Combine(
-            AppContext.BaseDirectory, "Assets", "Knight", fileName))));
+        return Keep(new Mesh(ObjLoader.Load(path)));
+    }
 
-    // =====================================================
-    // TEXTURES
-    // =====================================================
-
-    private static Texture LoadTexture(
-        string fileName
-    )
+    private static Texture LoadTexture(string fileName)
     {
         string texturePath = Path.Combine(
             AppContext.BaseDirectory,
@@ -959,10 +1193,6 @@ internal sealed class CrystalDefenseWindow : Application
 
         return Texture.FromFile(texturePath);
     }
-
-    // =====================================================
-    // RESOURCE MANAGEMENT
-    // =====================================================
 
     private T Keep<T>(T resource)
         where T : IDisposable

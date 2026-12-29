@@ -13,7 +13,7 @@ namespace CrystalDefense.PlayerAndProjectiles;
 public sealed class OrbitCamera
 {
     private const float MinDistance = 5.0f;
-    private const float MaxDistance = 22.0f;
+    private const float MaxDistance = 26.0f;
     private static readonly float MinPitch = MathHelper.DegreesToRadians(20.0f);
     private static readonly float MaxPitch = MathHelper.DegreesToRadians(80.0f);
 
