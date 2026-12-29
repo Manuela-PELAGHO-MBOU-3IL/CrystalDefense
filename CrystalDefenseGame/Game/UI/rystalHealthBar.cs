@@ -170,11 +170,11 @@ public sealed class CrystalHealthBar : IDisposable
         GL.UseProgram(_shaderProgram);
         GL.BindVertexArray(_vao);
 
-        Vector4 purple = new(0.72f, 0.12f, 1.0f, 1.0f);
-        Vector4 lightPurple = new(0.88f, 0.65f, 1.0f, 1.0f);
+        Vector4 blue = new(0.10f, 0.55f, 1.0f, 1.0f);
+        Vector4 lightBlue = new(0.65f, 0.88f, 1.0f, 1.0f);
 
         // Label above the health bar.
-        DrawText("CRYSTAL HP", barX, 0.91f, 0.004f, lightPurple);
+        DrawText("CRYSTAL HP", barX, 0.91f, 0.004f, lightBlue);
 
         // Health percentage next to the crystal icon.
         string percentage = $"{MathF.Round(healthPercentage * 100):0}%";
@@ -183,20 +183,20 @@ public sealed class CrystalHealthBar : IDisposable
             barX + barWidth + 0.09f,
             barY + 0.012f,
             0.0035f,
-            lightPurple);
+            lightBlue);
 
         // Health bar background.
         DrawRectangle(
             barX, barY, barWidth, barHeight,
-            new Vector4(0.16f, 0.04f, 0.22f, 1.0f));
+            new Vector4(0.04f, 0.09f, 0.20f, 1.0f));
 
-        // Remaining health in crystal purple.
+        // Remaining health in crystal blue.
         if (healthPercentage > 0)
         {
             DrawRectangle(
                 barX, barY,
                 barWidth * healthPercentage, barHeight,
-                new Vector4(0.68f, 0.05f, 1.0f, 1.0f));
+                new Vector4(0.08f, 0.50f, 1.0f, 1.0f));
         }
 
         // Small crystal marker.
@@ -204,7 +204,7 @@ public sealed class CrystalHealthBar : IDisposable
             barX + barWidth + 0.035f,
             barY + barHeight / 2f,
             crystalSize,
-            purple);
+            blue);
 
         GL.BindVertexArray(0);
         GL.UseProgram(0);

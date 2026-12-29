@@ -37,11 +37,11 @@ public sealed class CrystalVisuals
         // Wobble is the phase of the wave: increasing it makes the wave travel across the crystal.
         _unstable.Wobble = _time * 7.0f;
 
-        // a nervous flicker towards pink
+        // a nervous flicker between white and cyan
         _unstable.Tint = new Vector3(
-            1.0f,
             0.70f + 0.30f * MathF.Sin(_time * 9.0f),
-            0.90f
+            0.95f,
+            1.0f
         );
     }
 

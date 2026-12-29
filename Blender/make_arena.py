@@ -103,7 +103,7 @@ def floor_texture(n=2048):
     r, th, ring, tid, edge = floor_fields(n)
     mortar = np.clip(1 - edge / 0.05, 0, 1)
     tv = _hash(ring * 7.1 + 1, tid * 3.3)
-    base = np.stack([0.40 + 0.12 * tv, 0.31 + 0.10 * tv, 0.55 + 0.14 * tv], -1)        # violet-grey stone
+    base = np.stack([0.20 + 0.06 * tv, 0.27 + 0.07 * tv, 0.38 + 0.09 * tv], -1)        # slate-blue stone
     grain = 0.6 * value_noise(n, n, 64, 1) + 0.4 * value_noise(n, n, 256, 2)
     base *= (0.72 + 0.56 * grain)[..., None]
     moss = np.clip((r - (FLOOR_R - 2.2)) / 1.8, 0, 1) * np.clip(value_noise(n, n, 24, 3) * 2.2 - 0.8, 0, 1)
@@ -139,8 +139,8 @@ def floor_texture(n=2048):
     glow = np.maximum(glow, star * 0.6)
     halo = 0.20 * np.exp(-((r - 3.4) / 1.3) ** 2) + 0.30 * np.exp(-(r / 2.2) ** 2)
 
-    col = base + (glow[..., None] + bloom[..., None] + halo[..., None]) * np.array([0.62, 0.22, 1.0])
-    col = np.where((r > FLOOR_R - 0.15)[..., None], np.array([0.12, 0.10, 0.16]), col)
+    col = base + (glow[..., None] + bloom[..., None] + halo[..., None]) * np.array([0.12, 0.48, 0.80])
+    col = np.where((r > FLOOR_R - 0.15)[..., None], np.array([0.08, 0.11, 0.16]), col)
     out = np.ones((n, n, 4), np.float32); out[..., :3] = np.clip(col, 0, 1)
     return out
 
@@ -179,7 +179,7 @@ def stone_texture(n=512):
     v, row, col, edge = stone_fields(n)
     mortar = np.clip(1 - edge / 0.06, 0, 1)
     lum = 0.75 + 0.5 * _hash(row * 3.1, col * 1.7)
-    base = np.stack([0.42 * lum, 0.38 * lum, 0.50 * lum], -1)
+    base = np.stack([0.32 * lum, 0.38 * lum, 0.48 * lum], -1)
     nz = 0.55 * value_noise(n, n, 16, 11) + 0.45 * value_noise(n, n, 64, 12)
     base *= (0.65 + 0.7 * nz)[..., None]
     moss = np.clip(1.0 - v * 1.4, 0, 1) * np.clip(value_noise(n, n, 8, 13) * 2.4 - 0.9, 0, 1)
@@ -203,11 +203,11 @@ def stone_normal(n=512):
 
 
 def crystal_texture(n=256, bright=1.0):
-    """v: deep violet (bottom) -> bright pink (top); u: 8 stripes of different brightness = facets."""
+    """v: deep sapphire (bottom) -> ice blue (top); u: 8 stripes of different brightness = facets."""
     ys, xs = np.mgrid[0:n, 0:n]
     u = xs / n; v = ys / n
     lum = (0.78 + 0.45 * _hash(np.floor(u * 8), 2.0)) * bright
-    bottom = np.array([0.42, 0.10, 0.85]); top = np.array([0.98, 0.70, 1.0])
+    bottom = np.array([0.03, 0.20, 0.68]); top = np.array([0.55, 0.90, 1.0])
     col = (bottom * (1 - v[..., None]) + top * v[..., None]) * lum[..., None]
     out = np.ones((n, n, 4), np.float32); out[..., :3] = np.clip(col, 0, 1)
     return out
@@ -227,14 +227,14 @@ def banner_texture(n=256):
 
 
 def magic_texture(n=256):
-    return crystal_texture(n, 1.18)       # drawn unlit in the game, so it always glows
+    return crystal_texture(n, 1.0)       # drawn unlit in the game, so it always glows
 
 
 def trees_texture(n=64):
-    """4 vertical color strips: trunk brown, then three foliage colors (one with a violet tint)."""
+    """4 vertical color strips: trunk brown, then three foliage colors (one with a blue tint)."""
     ys, xs = np.mgrid[0:n, 0:n]
     strip = np.minimum(xs * 4 // n, 3)
-    cols = np.array([[0.36, 0.22, 0.12], [0.18, 0.46, 0.20], [0.12, 0.36, 0.24], [0.34, 0.30, 0.52]])
+    cols = np.array([[0.36, 0.22, 0.12], [0.18, 0.46, 0.20], [0.12, 0.36, 0.24], [0.16, 0.32, 0.46]])
     col = cols[strip] * (0.9 + 0.2 * value_noise(n, n, 4, 31))[..., None]
     out = np.ones((n, n, 4), np.float32); out[..., :3] = np.clip(col, 0, 1)
     return out
@@ -802,13 +802,13 @@ def write_obj(name, b, uvfn, smooth=False):
 
 
 def ground_texture(n=1024):
-    """Tileable meadow (1 texture = 14 x 14 units): grass in two shades, little purple and white flowers."""
+    """Tileable meadow (1 texture = 14 x 14 units): grass in two shades, little blue and white flowers."""
     nz = 0.5 * value_noise(n, n, 8, 21) + 0.3 * value_noise(n, n, 32, 22) + 0.2 * value_noise(n, n, 128, 23)
     patch = value_noise(n, n, 4, 25)
-    col = np.stack([0.20 + 0.14 * nz, 0.40 + 0.22 * nz, 0.12 + 0.10 * nz], -1) * (0.9 + 0.2 * patch)[..., None]
+    col = np.stack([0.13 + 0.09 * nz, 0.30 + 0.15 * nz, 0.22 + 0.11 * nz], -1) * (0.9 + 0.2 * patch)[..., None]
     fl = value_noise(n, n, 220, 24)
-    col[fl > 0.945] = np.array([0.78, 0.50, 1.0])                        # purple flowers
-    col[fl < 0.035] = np.array([0.95, 0.92, 0.70])                       # a few white / yellow ones
+    col[fl > 0.945] = np.array([0.45, 0.68, 0.95])                       # blue flowers
+    col[fl < 0.035] = np.array([0.78, 0.84, 0.80])                       # a few white / yellow ones
     out = np.ones((n, n, 4), np.float32); out[..., :3] = np.clip(col, 0, 1)
     return out
 
@@ -825,14 +825,14 @@ def ground_normal(n=1024):
 
 
 def hills_texture(n=1024):
-    """Top view of the far hills (u,v = (x,y)/116 + 0.5): the meadow green fades into violet rock."""
+    """Top view of the far hills (u,v = (x,y)/116 + 0.5): the meadow green fades into blue rock."""
     ys, xs = np.mgrid[0:n, 0:n]
     x = (xs + 0.5) / n * 2 * GROUND_R - GROUND_R
     y = (ys + 0.5) / n * 2 * GROUND_R - GROUND_R
     r = np.hypot(x, y)
     nz = 0.5 * value_noise(n, n, 16, 21) + 0.3 * value_noise(n, n, 64, 22) + 0.2 * value_noise(n, n, 256, 23)
-    grass = np.stack([0.20 + 0.14 * nz, 0.40 + 0.22 * nz, 0.12 + 0.10 * nz], -1)
-    rock = np.stack([0.36 + 0.15 * nz, 0.30 + 0.12 * nz, 0.46 + 0.18 * nz], -1)
+    grass = np.stack([0.13 + 0.09 * nz, 0.30 + 0.15 * nz, 0.22 + 0.11 * nz], -1)
+    rock = np.stack([0.22 + 0.11 * nz, 0.32 + 0.13 * nz, 0.44 + 0.16 * nz], -1)
     k = np.clip((r - 44.0) / 10.0, 0, 1)[..., None]
     out = np.ones((n, n, 4), np.float32); out[..., :3] = np.clip(grass * (1 - k) + rock * k, 0, 1)
     return out
@@ -840,20 +840,20 @@ def hills_texture(n=1024):
 
 def sky_texture(w=1024, h=512):
     """Sky dome: u = azimuth (wraps around), v = elevation from -25 to 90 degrees.
-    Violet haze below the horizon, warm pink at the horizon, violet and deep blue above, a low sun and clouds."""
+    Blue haze below the horizon, pale light at the horizon, deep blue above, a low sun and clouds."""
     ys, xs = np.mgrid[0:h, 0:w]
     u = (xs + 0.5) / w
     lat = -25.0 + 115.0 * (ys + 0.5) / h
     keys = [-25.0, -2.0, 6.0, 18.0, 45.0, 90.0]
-    cols = np.array([[0.40, 0.30, 0.58], [0.62, 0.44, 0.70], [1.00, 0.72, 0.78],
-                     [0.78, 0.50, 0.86], [0.42, 0.28, 0.72], [0.17, 0.12, 0.42]])
+    cols = np.array([[0.24, 0.34, 0.50], [0.40, 0.55, 0.70], [0.80, 0.84, 0.86],
+                     [0.46, 0.66, 0.86], [0.20, 0.38, 0.70], [0.06, 0.12, 0.32]])
     col = np.stack([np.interp(lat, keys, cols[:, c]) for c in range(3)], -1)
     du = np.minimum(np.abs(u - 0.25), 1 - np.abs(u - 0.25)) * 360.0               # degrees from the sun azimuth
     sun = np.exp(-(du ** 2 / 450.0 + (lat - 9.0) ** 2 / 40.0))
     col = col + sun[..., None] * np.array([0.55, 0.40, 0.18])
     cloud = np.clip(value_noise(w, h, 8, 51) * 0.6 + value_noise(w, h, 24, 52) * 0.4 - 0.45, 0, 1) * 2.4
     cloud *= np.clip((lat - 3.0) / 8.0, 0, 1) * np.clip((55.0 - lat) / 25.0, 0, 1)
-    col = col * (1 - 0.45 * cloud[..., None]) + 0.45 * cloud[..., None] * np.array([1.0, 0.86, 0.94])
+    col = col * (1 - 0.45 * cloud[..., None]) + 0.45 * cloud[..., None] * np.array([0.92, 0.95, 1.0])
     out = np.ones((h, w, 4), np.float32); out[..., :3] = np.clip(col, 0, 1)
     return out
 
@@ -866,10 +866,10 @@ def crystal_env(n=256):
     y = (ys + 0.5) / n * 2 - 1
     nz = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
     t = np.clip(y * 0.5 + 0.5, 0, 1) ** 1.3
-    bottom = np.array([0.30, 0.07, 0.66]); top = np.array([1.0, 0.80, 1.0])
+    bottom = np.array([0.02, 0.14, 0.52]); top = np.array([0.66, 0.92, 1.0])
     col = bottom * (1 - t[..., None]) + top * t[..., None]
     col *= (0.72 + 0.4 * nz)[..., None]
-    col += ((1 - nz) ** 2.5)[..., None] * np.array([0.55, 0.25, 0.85])            # glowing rim
+    col += ((1 - nz) ** 2.5)[..., None] * np.array([0.12, 0.45, 0.80])            # glowing rim
     col += np.exp(-((x - 0.32) ** 2 + (y - 0.42) ** 2) / 0.012)[..., None] * np.array([1.0, 1.0, 1.0]) * 1.2
     col += np.exp(-((x + 0.38) ** 2 + (y + 0.30) ** 2) / 0.02)[..., None] * np.array([0.45, 0.85, 1.0]) * 0.6
     out = np.ones((n, n, 4), np.float32); out[..., :3] = np.clip(col, 0, 1)
@@ -877,14 +877,14 @@ def crystal_env(n=256):
 
 
 def shield_texture(n=256):
-    """Energy shield: a triangular lattice of bright lines on a dark violet ground (the lattice wraps around u)."""
+    """Energy shield: a triangular lattice of bright lines on a dark blue ground (the lattice wraps around u)."""
     ys, xs = np.mgrid[0:n, 0:n]
     a = (xs + 0.5) / n * 24.0
     b = (ys + 0.5) / n * 12.0
     def near(x): return np.abs(x - np.round(x))
     line = np.minimum(near(a), np.minimum(near(a * 0.5 + b), near(-a * 0.5 + b)))
     glow = np.clip(1 - line / 0.07, 0, 1)
-    base = np.array([0.30, 0.15, 0.60]); edge = np.array([0.85, 0.65, 1.0])
+    base = np.array([0.06, 0.24, 0.52]); edge = np.array([0.55, 0.85, 1.0])
     col = base * (0.6 + 0.4 * ys[..., None] / n) + glow[..., None] * edge
     out = np.ones((n, n, 4), np.float32); out[..., :3] = np.clip(col, 0, 1)
     return out

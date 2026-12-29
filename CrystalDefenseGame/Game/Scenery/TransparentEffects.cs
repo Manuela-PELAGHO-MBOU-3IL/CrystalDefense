@@ -60,7 +60,7 @@ public sealed class TransparentEffects
         GL.BlendFunc(BlendingFactor.One, BlendingFactor.One);
 
         float pulse = 0.75f + 0.25f * MathF.Sin(_time * 2.4f);
-        _haloMaterial.Tint = new Vector3(0.45f, 0.20f, 0.70f) * pulse;
+        _haloMaterial.Tint = new Vector3(0.05f, 0.22f, 0.45f) * pulse;
 
         // scale around the middle of the crystal, then move it to its place
         Matrix4 haloMatrix =
